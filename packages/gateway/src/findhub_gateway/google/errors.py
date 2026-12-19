@@ -1,0 +1,81 @@
+"""Map exceptions from the vendored Google code to the gateway's problem codes."""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from importlib import import_module
+
+import aiohttp
+from findhub_contract import ProblemCode
+
+from findhub_gateway.errors import GatewayError
+from findhub_gateway.google.bootstrap import fork_module
+from findhub_gateway.google.session import GoogleSession
+
+_LOGGER = logging.getLogger(__name__)
+_PUSH_STAGES = frozenset({"no_fcm_token", "fcm_registration_failed"})
+_DECRYPT = "NovaApi.ExecuteAction.LocateTracker.decrypt_locations"
+_EID_INFO = "SpotApi.GetEidInfoForE2eeDevices.get_eid_info_request"
+_LOCATION_REQUEST = "NovaApi.ExecuteAction.LocateTracker.location_request"
+
+
+def _attrs(module: str, *names: str) -> tuple[type[BaseException], ...]:
+    mod = fork_module(module)
+    return tuple(getattr(mod, name) for name in names)
+
+
+def map_exception(
+    exc: BaseException, session: GoogleSession, on_push_failure: Callable[[], None]
+) -> GatewayError:
+    """Translate an exception raised by the fork into a ``GatewayError``.
+
+    First match wins. ``asyncio.CancelledError`` is re-raised. Side effects: push problems
+    call ``on_push_failure``; credential problems mark the session revoked or incomplete.
+    Fork exception classes are resolved by attribute lookup, so the fork must be loaded.
+    """
+    if isinstance(exc, asyncio.CancelledError):
+        raise exc
+    if isinstance(exc, GatewayError):
+        return exc
+
+    not_accepted = fork_module(_LOCATION_REQUEST).LocationRequestNotAcceptedError
+    if isinstance(exc, not_accepted):
+        if getattr(exc, "stage", None) in _PUSH_STAGES:
+            on_push_failure()
+            return GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener has no FCM token")
+        return GatewayError(ProblemCode.UPSTREAM_ERROR, f"locate not accepted: {exc.stage}")
+    if isinstance(exc, RuntimeError) and "FCM receiver provider" in str(exc):
+        on_push_failure()
+        return GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener is not registered")
+
+    auth_failed = (
+        *_attrs("NovaApi.nova_request", "NovaAuthPermanentError"),
+        *_attrs("SpotApi.spot_request", "SpotAuthPermanentError"),
+        *_attrs("Auth.token_retrieval", "InvalidAasTokenError"),
+        import_module("homeassistant.exceptions").ConfigEntryAuthFailed,
+    )
+    if isinstance(exc, auth_failed):
+        session.mark_revoked()
+        return GatewayError(ProblemCode.AUTH_REQUIRED, "Google rejected the credentials")
+    if isinstance(exc, _attrs(_DECRYPT, "SharedKeyMissingError")):
+        session.mark_incomplete()
+        return GatewayError(ProblemCode.AUTH_REQUIRED, "the shared key is missing")
+    if isinstance(exc, _attrs(_DECRYPT, "DecryptionError")):
+        return GatewayError(ProblemCode.DECRYPT_FAILED, type(exc).__name__)
+
+    upstream = (
+        *_attrs(_DECRYPT, "OwnerKeyLookupTransientError"),
+        *_attrs("NovaApi.nova_request", "NovaError"),
+        *_attrs("SpotApi.spot_request", "SpotError"),
+        *_attrs(_EID_INFO, "SpotApiEmptyResponseError"),
+        aiohttp.ClientError,
+    )
+    if isinstance(exc, TimeoutError):
+        return GatewayError(ProblemCode.UPSTREAM_ERROR, "upstream request timed out")
+    if isinstance(exc, upstream):
+        return GatewayError(ProblemCode.UPSTREAM_ERROR, type(exc).__name__)
+    if isinstance(exc, _attrs("exceptions", "MissingTokenCacheError", "MissingNamespaceError")):
+        return GatewayError(ProblemCode.INTERNAL_ERROR, type(exc).__name__)
+
+    _LOGGER.error("unmapped exception from the Google code", exc_info=exc)
+    return GatewayError(ProblemCode.INTERNAL_ERROR)

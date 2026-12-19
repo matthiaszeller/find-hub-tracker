@@ -13,10 +13,12 @@ from findhub_gateway.settings import GatewaySettings
 
 
 def build_backend(settings: GatewaySettings) -> Backend:
-    """Choose the backend: ``fake`` -> ``FakeGoogle.demo()``; ``google`` arrives in P7."""
+    """Choose the backend: ``fake`` -> ``FakeGoogle.demo()``; ``google`` -> ``GoogleBackend``."""
     if settings.gateway_backend == "fake":
         return FakeGoogle.demo()
-    raise NotImplementedError("the google backend arrives in P7")
+    from findhub_gateway.google.adapter import GoogleBackend
+
+    return GoogleBackend(settings)
 
 
 def give_up() -> None:

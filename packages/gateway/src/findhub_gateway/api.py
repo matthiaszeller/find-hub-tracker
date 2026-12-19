@@ -42,6 +42,8 @@ def create_app(
 ) -> FastAPI:
     """Build the gateway app around ``backend``; ``on_give_up`` fires if push never recovers."""
     watchdog = PushWatchdog(backend.push_channel, settings, on_give_up=on_give_up)
+    if (set_hook := getattr(backend, "set_push_failure_hook", None)) is not None:
+        set_hook(watchdog.report_failure)  # optional: only the Google backend reports push errors
     catalog = DeviceCatalog(
         backend, ttl_s=settings.device_cache_ttl_s, timeout_s=settings.devices_timeout_s
     )

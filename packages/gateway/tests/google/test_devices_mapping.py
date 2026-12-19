@@ -112,7 +112,7 @@ async def test_list_devices_failure_maps_to_upstream_error(
     nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
 
     async def boom(**kwargs: Any) -> str:
-        raise ValueError("boom")
+        raise TimeoutError("boom")
 
     monkeypatch.setattr(nbe, "async_request_device_list", boom)
     backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
