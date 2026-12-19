@@ -2,7 +2,9 @@
 
 import ipaddress
 import socket
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,3 +27,7 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
     yield
+
+
+# Make ``tests/fakes.py`` importable as ``fakes`` under ``--import-mode=importlib``.
+sys.path.insert(0, str(Path(__file__).parent))

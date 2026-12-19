@@ -477,6 +477,7 @@ version = "0.1.0"
 source = { editable = "packages/tracker" }
 dependencies = [
     { name = "findhub-contract" },
+    { name = "httpx" },
     { name = "pydantic-settings" },
     { name = "sqlmodel" },
 ]
@@ -484,6 +485,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "findhub-contract", editable = "packages/contract" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic-settings", specifier = ">=2.11" },
     { name = "sqlmodel", specifier = ">=0.0.27" },
 ]
