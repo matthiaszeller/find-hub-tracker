@@ -137,7 +137,7 @@ tests run against reality (run on the host, with your real credentials):
 
 ```bash
 uv run python packages/gateway/scripts/capture_fixtures.py \
-    --secrets data/secrets/secrets.json --locate 0
+    --secrets data/secrets/secrets.json --locate 0 1 2 3 4
 ```
 
 The script lists the devices with their indices; `--locate` takes names or indices and is
@@ -145,3 +145,12 @@ optional. Only anonymized data is written, to
 `packages/gateway/tests/google/fixtures/fork-<tag>/` (raw data never touches disk). Review the
 JSON files by eye before committing them. `make check` fails on a capture whose fork tag no
 longer matches the pinned one.
+
+Pass every device to `--locate` so the capture holds as many row shapes as possible. The
+current capture (`fork-1.11.0`) has own `LAST_KNOWN` reports and one `metadata_only` row
+without coordinates.
+
+TODO: capture crowd-sourced rows (`is_network_report: true`) and rows with a
+`semantic_name`. These only come back when a tag is away from your phone, for example left
+at a friend's place or at a named place. Until then, those shapes are tested only with
+hand-built rows.

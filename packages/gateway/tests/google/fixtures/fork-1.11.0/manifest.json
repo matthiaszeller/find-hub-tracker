@@ -4,8 +4,8 @@
   "script_version": 1,
   "counts": {
     "devices": 5,
-    "located_devices": 2,
-    "location_rows": 2,
+    "located_devices": 5,
+    "location_rows": 5,
     "push_snapshots": 3
   },
   "keys": {
@@ -59,7 +59,12 @@
       "creationDate",
       "creation_date",
       "device-1",
+      "device-2",
+      "device-3",
       "device-4",
+      "device-5",
+      "deviceRegistration",
+      "device_registration",
       "encryptedIdentityKey",
       "encryptedUserSecrets",
       "encrypted_identity_key",
@@ -76,6 +81,7 @@
       "latitude",
       "longitude",
       "manufacturer",
+      "metadata_only",
       "model",
       "name",
       "ownerKeyVersion",

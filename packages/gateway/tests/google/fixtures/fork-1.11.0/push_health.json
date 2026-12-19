@@ -6,8 +6,8 @@
       "client_ready": true,
       "run_state": "STARTED",
       "do_listen": true,
-      "last_activity_monotonic": 32507.298247098923,
-      "seconds_since_last_activity": 0.4125875520767295,
+      "last_activity_monotonic": 32826.38182902336,
+      "seconds_since_last_activity": 0.9699128156353254,
       "activity_stale": false,
       "healthy": true
     }
