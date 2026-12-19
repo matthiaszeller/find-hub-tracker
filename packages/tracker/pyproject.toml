@@ -3,7 +3,7 @@ name = "findhub-tracker"
 version = "0.1.0"
 description = "Polls the gateway, stores location history, notifies on events"
 license = "MIT"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = [
     "findhub-contract",
     "sqlmodel>=0.0.27",

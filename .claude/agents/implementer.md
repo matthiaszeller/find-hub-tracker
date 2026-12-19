@@ -13,6 +13,11 @@ repo, and never read `_vendor/` or the fork wholesale: open only the exact
 files and functions the phase names.
 
 Rules:
+- Target Python 3.15 (`requires-python >=3.15`). Write modern code: PEP 695
+  generics and `type` aliases, `X | None`, no `from __future__ import
+  annotations` (annotations are already lazily evaluated), `asyncio.TaskGroup`
+  and `asyncio.timeout` for concurrency and deadlines. Never add version
+  checks or backports for older Pythons.
 - Respect the phase's "Interfaces to respect" exactly (names, signatures,
   fields). If one is wrong or impossible, stop and report instead of changing it.
 - Decisions listed in the phase are final. Do not redesign.

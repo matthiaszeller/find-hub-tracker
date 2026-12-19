@@ -38,4 +38,4 @@ uv run pytest packages/tracker/tests -k name   # focused tests
   `gateway-api.md`.
 - Tests never touch the network or Google: use fakes and recorded fixtures.
 - Secrets (`secrets.json`, `data/`) are never committed or logged.
-- Python 3.13, mypy strict, line length 100.
+- Python 3.15, mypy strict, line length 100.

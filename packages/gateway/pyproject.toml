@@ -3,7 +3,7 @@ name = "findhub-gateway"
 version = "0.1.0"
 description = "HTTP gateway to Google Find Hub (wraps vendored GoogleFindMy-HA protocol code)"
 license = "GPL-3.0-only"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = [
     "findhub-contract",
     "fastapi>=0.120",

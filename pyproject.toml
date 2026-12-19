@@ -2,7 +2,7 @@
 name = "find-hub-tracker"
 version = "0.0.0"
 description = "Workspace root for the Find Hub gateway and tracker"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = []
 
 [tool.uv]
@@ -29,7 +29,7 @@ dev = [
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
-target-version = "py313"
+target-version = "py315"
 line-length = 100
 extend-exclude = ["**/_vendor/**", "docs"]
 
@@ -51,7 +51,7 @@ select = [
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.15"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["packages/contract/src", "packages/gateway/src", "packages/tracker/src"]

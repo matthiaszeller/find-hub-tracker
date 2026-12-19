@@ -193,7 +193,10 @@ cannot be lifted out cleanly.
 - Auth extra (host only): `selenium>=4.25` and `undetected-chromedriver>=3.5.5`
   plus a local Chrome.
 - Python: the fork develops on 3.14 (`pyproject.toml`), and HA's minimum is 3.13.
-  All closure files parse on 3.12. Target 3.13 in the container (*est.*, safest).
+  All closure files parse on 3.12. **Decision: the project targets 3.15.** All
+  85 protocol files compile on 3.15.1, and every planned runtime dependency
+  installs and imports on it. The fork is not tested on 3.15, so the vendoring
+  phase's import smoke test is the real check.
 - `ecdsa` carries CVE-2024-23342 (a timing attack on signing; upstream issue #129).
   We only verify and decrypt, so the risk is low; note it.
 

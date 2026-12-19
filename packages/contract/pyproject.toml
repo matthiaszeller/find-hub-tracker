@@ -3,7 +3,7 @@ name = "findhub-contract"
 version = "0.1.0"
 description = "Shared API models and HTTP client for the Find Hub gateway"
 license = "MIT"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = [
     "pydantic>=2.11",
     "httpx>=0.28",
