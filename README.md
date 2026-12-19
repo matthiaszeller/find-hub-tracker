@@ -68,7 +68,11 @@ uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/se
 uv run findhub-auth --out data/secrets/secrets.json --check   # verify it works (no browser)
 ```
 
-Run the gateway with the real backend, then the tracker:
+Run the gateway with the real backend, then the tracker. **Only one gateway may run per Google
+login**: two (for example a local one and the compose stack) take turns knocking each other's push
+connection off, and locates time out. Stop the stack (`docker compose stop`) before running one by
+hand. Right after start, health is `degraded` for about 20 s until the push channel's first message.
+
 
 ```bash
 GATEWAY_TOKEN=change-me GATEWAY_HOST=127.0.0.1 \

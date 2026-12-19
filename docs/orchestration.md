@@ -37,6 +37,13 @@ commit; the agent's first step is `git switch -c refactor/rNN-<slug> <commit>` a
 check that `git log -1` shows it. (The repo lives on an NTFS fuseblk mount;
 `~/.gitconfig` has `safe.directory = <repo>/.claude/worktrees/*` for agent worktrees.)
 
+## Live tests against Google
+
+Only one gateway may run per Google login (two knock each other's push connection off and locates
+time out). Before an agent runs a gateway against Google, it checks `docker ps` and
+`pgrep -af findhub-gateway`, and stops if another one runs: it never stops the owner's stack
+itself. Live runs use a temporary tracker database and never print `data/secrets/`.
+
 ## Per-phase loop
 
 1. Architect → `implementer`/`chore`: phase id from `docs/refactor/plan.md`, the

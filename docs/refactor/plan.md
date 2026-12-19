@@ -240,7 +240,9 @@ fork-limit `locate_timeout` message reads the fork's own constant instead of a h
 (G-07). G-11's small items, including unregistering the fork's receiver provider in
 `FcmPushChannel.stop`. From the R03 review: a start cancelled by its timeout must not leave a
 half-built fork receiver running (the channel keeps a handle it can stop), and the watchdog must
-still escalate to `down` / give-up when a backend has no push channel after a failed start.
+still escalate to `down` / give-up when a backend has no push channel after a failed start. From
+the wave 0 live check: the watchdog waits one more check before restarting while the fork's own
+supervisor is reconnecting (`supervisor_running` false for a moment), instead of restarting at once.
 **Behaviour changes** the `locate_timeout` detail text when the fork's limit hits.
 
 ### R13 — Gateway host login out of the CLI
