@@ -1,6 +1,10 @@
+import importlib.util
 import socket
+import sys
 from collections.abc import AsyncIterator, Iterator
 from ipaddress import ip_address
+from pathlib import Path
+from types import ModuleType
 
 import pytest
 from findhub_contract import Device
@@ -51,3 +55,15 @@ async def client(settings: GatewaySettings, fake: FakeGoogle) -> AsyncIterator[A
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as c,
     ):
         yield c
+
+
+@pytest.fixture(scope="session")
+def capture_script() -> ModuleType:
+    """The ``scripts/capture_fixtures.py`` module (anonymizer and fixture helpers)."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "capture_fixtures.py"
+    spec = importlib.util.spec_from_file_location("capture_fixtures_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module

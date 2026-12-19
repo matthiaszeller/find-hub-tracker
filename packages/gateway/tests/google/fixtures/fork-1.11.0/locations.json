@@ -1,0 +1,98 @@
+{
+  "device-1": {
+    "push_seen": true,
+    "rows": [
+      {
+        "latitude": 48.137,
+        "longitude": 11.575,
+        "altitude": 100,
+        "accuracy": 100.0,
+        "last_seen": 1767225600.0,
+        "status": "LAST_KNOWN",
+        "status_code": 1,
+        "is_own_report": true,
+        "is_network_report": false,
+        "semantic_name": null,
+        "encrypted_identity_key": "<bytes>",
+        "owner_key_version": "<int>",
+        "identity_key": "<bytes>",
+        "identity_key_candidates": [
+          "<bytes>"
+        ],
+        "manufacturer": "samsung",
+        "model": "SM-S731B",
+        "fast_pair_model_id": "<str>",
+        "fastPairModelId": "<str>",
+        "secrets_creation_date": "<int>",
+        "secretsCreationDate": "<int>",
+        "creationDate": "<int>",
+        "creation_date": "<int>",
+        "identityKey": "<bytes>",
+        "encryptedIdentityKey": "<bytes>",
+        "encrypted_user_secrets": {
+          "<key>": "<int>",
+          "creation_date": "<int>"
+        },
+        "encryptedUserSecrets": {
+          "<key>": "<int>",
+          "creation_date": "<int>"
+        },
+        "identityKeyCandidates": [
+          "<bytes>"
+        ],
+        "ownerKeyVersion": "<int>",
+        "name": "<str>",
+        "canonic_id": "device-1"
+      }
+    ]
+  },
+  "device-4": {
+    "push_seen": true,
+    "rows": [
+      {
+        "latitude": 48.137,
+        "longitude": 11.575,
+        "altitude": 100,
+        "accuracy": 128.5,
+        "last_seen": 1767225637.0,
+        "status": "LAST_KNOWN",
+        "status_code": 1,
+        "is_own_report": true,
+        "is_network_report": false,
+        "semantic_name": null,
+        "encrypted_identity_key": "<bytes>",
+        "owner_key_version": "<int>",
+        "identity_key": "<bytes>",
+        "identity_key_candidates": [
+          "<bytes>"
+        ],
+        "pair_date": 1767225600,
+        "pairDate": "<int>",
+        "manufacturer": "Shenzhen Lunci Technology Co., Ltd",
+        "model": "Dahe Tag",
+        "fast_pair_model_id": "<str>",
+        "fastPairModelId": "<str>",
+        "secrets_creation_date": "<int>",
+        "secretsCreationDate": "<int>",
+        "creationDate": "<int>",
+        "creation_date": "<int>",
+        "identityKey": "<bytes>",
+        "encryptedIdentityKey": "<bytes>",
+        "encrypted_user_secrets": {
+          "<key>": "<int>",
+          "creation_date": "<int>"
+        },
+        "encryptedUserSecrets": {
+          "<key>": "<int>",
+          "creation_date": "<int>"
+        },
+        "identityKeyCandidates": [
+          "<bytes>"
+        ],
+        "ownerKeyVersion": "<int>",
+        "name": "<str>",
+        "canonic_id": "device-4"
+      }
+    ]
+  }
+}

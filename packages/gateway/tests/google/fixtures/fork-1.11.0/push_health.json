@@ -1,0 +1,16 @@
+{
+  "after_start": {},
+  "at_end": {
+    "": {
+      "supervisor_running": true,
+      "client_ready": true,
+      "run_state": "STARTED",
+      "do_listen": true,
+      "last_activity_monotonic": 32507.298247098923,
+      "seconds_since_last_activity": 0.4125875520767295,
+      "activity_stale": false,
+      "healthy": true
+    }
+  },
+  "became_healthy": true
+}

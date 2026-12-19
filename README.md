@@ -129,3 +129,19 @@ uv sync --all-packages
 make check
 make fmt
 ```
+
+### Capturing live fixtures
+
+After a fork update or a Google-side change, re-capture real fork output so the mapping
+tests run against reality (run on the host, with your real credentials):
+
+```bash
+uv run python packages/gateway/scripts/capture_fixtures.py \
+    --secrets data/secrets/secrets.json --locate 0
+```
+
+The script lists the devices with their indices; `--locate` takes names or indices and is
+optional. Only anonymized data is written, to
+`packages/gateway/tests/google/fixtures/fork-<tag>/` (raw data never touches disk). Review the
+JSON files by eye before committing them. `make check` fails on a capture whose fork tag no
+longer matches the pinned one.
