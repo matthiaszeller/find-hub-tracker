@@ -1,37 +1,32 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 *.egg-info/
 dist/
 build/
 .venv/
-*.egg
+
+# Tool caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Environment
 .env
 .env.local
 
-# Auth secrets (Google session tokens — NEVER commit)
-Auth/
+# Runtime data and secrets (Google tokens: NEVER commit)
+# Anchored so the vendored fork's Auth/ package is NOT ignored.
+/data/
+/Auth/
 secrets.json
-
-# Database
 *.db
-data/
 
-# IDE
+# IDE / OS
 .vscode/
 .idea/
 *.swp
-*.swo
-
-# OS
 .DS_Store
 Thumbs.db
-
-# Node (if any tooling)
-node_modules/
-
-# Ruff
-.ruff_cache/

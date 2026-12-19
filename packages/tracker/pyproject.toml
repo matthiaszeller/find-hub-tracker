@@ -1,0 +1,15 @@
+[project]
+name = "findhub-tracker"
+version = "0.1.0"
+description = "Polls the gateway, stores location history, notifies on events"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "findhub-contract",
+    "sqlmodel>=0.0.27",
+    "pydantic-settings>=2.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.15"]
+build-backend = "uv_build"

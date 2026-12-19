@@ -1,0 +1,4 @@
+extend = "../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"findhub_gateway".msg = "The tracker talks to the gateway only over HTTP via findhub_contract (GPL boundary)."

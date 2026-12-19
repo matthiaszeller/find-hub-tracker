@@ -1,0 +1,23 @@
+[project]
+name = "findhub-gateway"
+version = "0.1.0"
+description = "HTTP gateway to Google Find Hub (wraps vendored GoogleFindMy-HA protocol code)"
+license = "GPL-3.0-only"
+requires-python = ">=3.13"
+dependencies = [
+    "findhub-contract",
+    "fastapi>=0.120",
+    "uvicorn>=0.38",
+    "pydantic-settings>=2.11",
+]
+
+[project.optional-dependencies]
+# Host-only: browser login for findhub-auth. Never installed in the container.
+auth = [
+    "selenium>=4.25",
+    "undetected-chromedriver>=3.5.5",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.15"]
+build-backend = "uv_build"

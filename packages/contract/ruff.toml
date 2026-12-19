@@ -1,0 +1,5 @@
+extend = "../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"findhub_gateway".msg = "contract must not depend on the gateway (GPL boundary)."
+"findhub_tracker".msg = "contract must not depend on the tracker."
