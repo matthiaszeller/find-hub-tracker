@@ -3,8 +3,11 @@
     uv run python packages/gateway/scripts/sync_fork.py --ref 1.11.0 [--clone PATH | --url URL]
     uv run python packages/gateway/scripts/sync_fork.py --verify
 
-The copy is byte-for-byte; nothing in ``_vendor/`` is ever edited. ``--verify`` compares
-the files on disk with the sha256 table in ``UPSTREAM.md`` (no git, no network).
+The copy is byte-for-byte; nothing in ``_vendor/`` is ever edited. Before writing, the script
+proves statically that every internal import resolves to a copied file (or to ``ALLOWED_MISSING``)
+and every external import is stdlib or in ``ALLOWED_EXTERNAL``. It then records the commit and a
+sha256 table in ``UPSTREAM.md``. ``--verify`` compares the files on disk with that table (no git,
+no network); the test ``test_vendor_integrity.py`` runs it.
 See docs/rewrite/implementation-plan.md (P5) for the exact copy rules.
 """
 
@@ -30,15 +33,19 @@ VENDOR_DIR: Final = (
 )
 PKG: Final = "custom_components.googlefindmy"
 
+# Package directories copied whole (``*.py`` files only).
 COPY_DIRS: Final = ("Auth", "NovaApi", "SpotApi", "FMDNCrypto", "KeyBackup", "ProtoDecoders")
+# Subdirectories inside COPY_DIRS that are left out of the copy.
 EXCLUDE_DIRS: Final = (
     "NovaApi/ExecuteAction/PlaySound",
     "SpotApi/UploadPrecomputedPublicKeyIds",
 )
+# Single files inside COPY_DIRS that are left out of the copy.
 EXCLUDE_FILES: Final = (
     "SpotApi/CreateBleDevice/create_ble_device.py",
     "Auth/fcm_receiver.py",
 )
+# Top-level modules of the fork package that are copied.
 TOP_MODULES: Final = (
     "const.py",
     "exceptions.py",
@@ -69,6 +76,7 @@ ALLOWED_MISSING: Final[dict[str, str]] = {
     "get_proto_decoder": "attribute of main.py's virtual package (lazy proto-decoder helper)",
 }
 
+# Third-party top-level packages the copied code may import (stdlib is always allowed).
 ALLOWED_EXTERNAL: Final = frozenset(
     {
         "aiohttp",
@@ -87,6 +95,7 @@ ALLOWED_EXTERNAL: Final = frozenset(
     }
 )
 
+# Security notes written into the Notes section of UPSTREAM.md.
 NOTES: Final = (
     "`ecdsa` has CVE-2024-23342 (signing timing side channel); the gateway only verifies "
     "signatures, never signs with it.",
@@ -94,6 +103,11 @@ NOTES: Final = (
 
 
 def out(msg: str = "") -> None:
+    """Write a line to standard output.
+
+    Args:
+        msg: Text to print; a newline is appended.
+    """
     sys.stdout.write(msg + "\n")
 
 
@@ -101,7 +115,14 @@ def out(msg: str = "") -> None:
 
 
 def select_files(src: Path) -> list[str]:
-    """Relative POSIX paths (under ``src``) to copy, sorted. ``src`` = .../googlefindmy."""
+    """List the fork files to copy, following the copy rules.
+
+    Args:
+        src: Path of the fork's ``googlefindmy`` package directory.
+
+    Returns:
+        Sorted relative POSIX paths (under ``src``) of the files to copy.
+    """
     found: set[str] = set()
     for d in COPY_DIRS:
         for p in (src / d).rglob("*.py"):
@@ -121,13 +142,26 @@ def select_files(src: Path) -> list[str]:
 
 @dataclass
 class Index:
-    """Dotted module names (relative to the package) of the copied files."""
+    """Index of the copied files as dotted module and package names.
+
+    Attributes:
+        modules: Dotted module names (relative to the package) mapped to relative paths.
+        packages: Dotted names that are packages or directories.
+    """
 
     modules: dict[str, str] = field(default_factory=dict)  # dotted -> rel path
     packages: set[str] = field(default_factory=set)  # dotted names that are packages/dirs
 
     @classmethod
     def build(cls, rels: Iterable[str]) -> Index:
+        """Build the index from relative file paths.
+
+        Args:
+            rels: Relative POSIX paths of the copied ``.py`` files.
+
+        Returns:
+            An ``Index`` with the modules and packages of those files.
+        """
         idx = cls()
         for rel in rels:
             parts = rel.removesuffix(".py").split("/")
@@ -145,13 +179,28 @@ class Index:
 
 
 def _is_type_checking(test: ast.expr) -> bool:
+    """Tell whether an ``if`` test is ``TYPE_CHECKING`` (bare or as an attribute).
+
+    Args:
+        test: The condition expression of an ``if`` statement.
+
+    Returns:
+        True if the condition names ``TYPE_CHECKING``.
+    """
     return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
         isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
     )
 
 
 def _walk(node: ast.AST) -> Iterator[ast.AST]:
-    """ast.walk, but skipping bodies of ``if TYPE_CHECKING:``."""
+    """Walk an AST like ``ast.walk``, but skip the bodies of ``if TYPE_CHECKING:``.
+
+    Args:
+        node: The AST node to start from.
+
+    Yields:
+        Each node reachable from ``node``, excluding ``TYPE_CHECKING`` bodies.
+    """
     yield node
     for child in ast.iter_child_nodes(node):
         if isinstance(child, ast.If) and _is_type_checking(child.test):
@@ -162,7 +211,16 @@ def _walk(node: ast.AST) -> Iterator[ast.AST]:
 
 
 def check_files(root: Path, rels: list[str]) -> list[str]:
-    """Return error strings ``file:line: message``; empty means the closure is proven."""
+    """Check that the copied files compile and their import closure is complete.
+
+    Args:
+        root: Directory that holds the fork files to check.
+        rels: Relative POSIX paths of the files to check.
+
+    Returns:
+        Error strings of the form ``file:line: message``; an empty list means the closure is
+        proven.
+    """
     errors: list[str] = []
     idx = Index.build(rels)
     trees: dict[str, ast.Module] = {}
@@ -178,12 +236,28 @@ def check_files(root: Path, rels: list[str]) -> list[str]:
             errors.append(f"{rel}:{line}: does not compile: {exc}")
 
     def check_target(rel: str, line: int, target: str, *, via: str) -> None:
-        """``target`` is relative to the package, e.g. ``Auth.token_cache`` or ``api``."""
+        """Record an error if an internal import target does not resolve.
+
+        Args:
+            rel: Relative path of the file that contains the import.
+            line: Line number of the import.
+            target: Dotted target relative to the package, e.g. ``Auth.token_cache`` or ``api``.
+            via: How the import was written, used in the error message.
+        """
         if target in idx.modules or target in idx.packages or target in ALLOWED_MISSING:
             return
         errors.append(f"{rel}:{line}: unresolved internal import {via} -> {target!r}")
 
     def check_from(rel: str, line: int, base: str, names: list[str], via: str) -> None:
+        """Record errors for a ``from`` import whose base or imported names do not resolve.
+
+        Args:
+            rel: Relative path of the file that contains the import.
+            line: Line number of the import.
+            base: Dotted base module relative to the package.
+            names: Names imported from ``base``; ``*`` is ignored.
+            via: How the import was written, used in the error message.
+        """
         if base not in idx.modules and base not in idx.packages:
             if base in ALLOWED_MISSING:
                 return
@@ -233,6 +307,17 @@ def check_files(root: Path, rels: list[str]) -> list[str]:
 
 
 def _check_absolute(rel, line, name, names, check_target, check_from, errors) -> None:  # type: ignore[no-untyped-def]
+    """Check one absolute import: internal ones resolve, external ones are allowed.
+
+    Args:
+        rel: Relative path of the file that contains the import.
+        line: Line number of the import.
+        name: Dotted module name of the import.
+        names: Names of a ``from`` import, or None for a plain ``import``.
+        check_target: Callback that checks a plain internal import target.
+        check_from: Callback that checks a ``from`` import of an internal module.
+        errors: List that collects error strings.
+    """
     top = name.split(".")[0]
     if top == "custom_components":
         if name == PKG or name.startswith(PKG + "."):
@@ -249,6 +334,14 @@ def _check_absolute(rel, line, name, names, check_target, check_from, errors) ->
 
 
 def _check_import_module_call(rel, node, check_target, check_from) -> None:  # type: ignore[no-untyped-def]
+    """Check a literal ``import_module("custom_components.googlefindmy...")`` call.
+
+    Args:
+        rel: Relative path of the file that contains the call.
+        node: The ``ast.Call`` node to inspect; other calls are ignored.
+        check_target: Callback that checks the internal target of the call.
+        check_from: Unused here; accepted to match the other check callbacks.
+    """
     fn = node.func
     fname = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
     if fname != "import_module" or not node.args:
@@ -262,14 +355,31 @@ def _check_import_module_call(rel, node, check_target, check_from) -> None:  # t
 
 # ------------------------------------------------------------------ hashes / UPSTREAM.md
 
+# Matches one ``| `path` | sha256 |`` row of the Files table in UPSTREAM.md.
 TABLE_ROW: Final = re.compile(r"^\| `(?P<path>[^`]+)` \| (?P<sha>[0-9a-f]{64}) \|$")
 
 
 def sha256(path: Path) -> str:
+    """Compute the SHA-256 hex digest of a file.
+
+    Args:
+        path: File to hash.
+
+    Returns:
+        The 64-character hex digest of the file contents.
+    """
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def vendored_files(dest: Path) -> list[str]:
+    """List the files under a vendor directory, skipping bytecode and ``UPSTREAM.md``.
+
+    Args:
+        dest: Vendor directory to scan.
+
+    Returns:
+        Sorted relative POSIX paths of the files.
+    """
     return sorted(
         p.relative_to(dest).as_posix()
         for p in dest.rglob("*")
@@ -281,7 +391,14 @@ def vendored_files(dest: Path) -> list[str]:
 
 
 def verify(dest: Path = VENDOR_DIR) -> list[str]:
-    """Compare files on disk with the UPSTREAM.md table. Returns problems (empty = ok)."""
+    """Compare files on disk with the UPSTREAM.md table.
+
+    Args:
+        dest: Vendor directory that holds ``UPSTREAM.md`` and the copied files.
+
+    Returns:
+        Problem strings (missing, extra or modified files); an empty list means ok.
+    """
     upstream = dest / "UPSTREAM.md"
     if not upstream.is_file():
         return [f"{upstream} missing"]
@@ -301,6 +418,15 @@ def verify(dest: Path = VENDOR_DIR) -> list[str]:
 
 @dataclass(frozen=True)
 class Meta:
+    """Provenance of a pinned fork copy, written into UPSTREAM.md.
+
+    Attributes:
+        url: Repository URL of the fork.
+        tag: Tag or ref that was synced.
+        commit: Full commit hash the tag resolves to.
+        date: Commit date in ISO 8601 format.
+    """
+
     url: str
     tag: str
     commit: str
@@ -308,6 +434,17 @@ class Meta:
 
 
 def render_upstream(dest: Path, meta: Meta, rels: list[str], deprecations: list[str]) -> str:
+    """Render the text of UPSTREAM.md for a vendor directory.
+
+    Args:
+        dest: Vendor directory whose files are hashed into the table.
+        meta: Provenance of the pinned copy.
+        rels: Relative paths of the copied ``.py`` files.
+        deprecations: DeprecationWarning lines seen at import time.
+
+    Returns:
+        The Markdown document as one string.
+    """
     lines = [
         "# Upstream",
         "",
@@ -360,6 +497,14 @@ def render_upstream(dest: Path, meta: Meta, rels: list[str], deprecations: list[
 
 
 def copy_tree(src: Path, license_file: Path, dest: Path, rels: list[str]) -> None:
+    """Replace ``dest`` with a byte-for-byte copy of the listed files and the license.
+
+    Args:
+        src: Fork package directory that holds the files.
+        license_file: Path of the fork's LICENSE file.
+        dest: Destination directory; removed first if it exists.
+        rels: Relative paths of the ``.py`` files to copy.
+    """
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
@@ -370,6 +515,8 @@ def copy_tree(src: Path, license_file: Path, dest: Path, rels: list[str]) -> Non
     shutil.copyfile(license_file, dest / "LICENSE")
 
 
+# Script run in a subprocess by import_warnings; it imports the entry modules (argv[1] is a JSON
+# list of them) and prints the vendored DeprecationWarnings as a JSON list.
 _IMPORT_PROBE: Final = """
 import json, sys, tempfile, warnings
 from pathlib import Path
@@ -390,6 +537,7 @@ rows = [
 ]
 print(json.dumps(rows))
 """
+# Fork modules imported by the import probe to surface DeprecationWarnings.
 ENTRY_MODULES: Final = (
     "NovaApi.ListDevices.nbe_list_devices",
     "NovaApi.ExecuteAction.LocateTracker.location_request",
@@ -403,7 +551,20 @@ ENTRY_MODULES: Final = (
 
 
 def import_warnings(dest: Path) -> list[str]:
-    """Import the entry modules in a subprocess and return vendored DeprecationWarnings."""
+    """Import the entry modules in a subprocess and collect vendored DeprecationWarnings.
+
+    The check runs only for the real vendor directory; for any other destination it returns
+    an empty list.
+
+    Args:
+        dest: Destination directory that was just written.
+
+    Returns:
+        Sorted, de-duplicated DeprecationWarning lines raised by the vendored code.
+
+    Raises:
+        RuntimeError: If the import probe subprocess exits with a non-zero status.
+    """
     if dest.resolve() != VENDOR_DIR.resolve():
         return []
     proc = subprocess.run(
@@ -420,6 +581,15 @@ def import_warnings(dest: Path) -> list[str]:
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
+    """Run a git command and return its stripped standard output.
+
+    Args:
+        *args: Arguments passed to ``git``.
+        cwd: Working directory for the command, or None for the current one.
+
+    Returns:
+        Standard output of the command, stripped of surrounding whitespace.
+    """
     return subprocess.run(
         ["git", *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=300
     ).stdout.strip()
@@ -433,7 +603,20 @@ def sync(
     *,
     import_check: bool = True,
 ) -> list[str]:
-    """Copy ``ref`` of ``clone`` into ``dest``. Returns errors (nothing written on errors)."""
+    """Copy ``ref`` of ``clone`` into ``dest`` and write its UPSTREAM.md.
+
+    Nothing is written to ``dest`` if the import closure check fails.
+
+    Args:
+        clone: Local clone of the fork.
+        ref: Tag or commit to copy.
+        url: Repository URL recorded in UPSTREAM.md.
+        dest: Destination vendor directory.
+        import_check: Whether to run the import probe for DeprecationWarnings.
+
+    Returns:
+        Error strings; an empty list means the sync succeeded.
+    """
     commit = git("-C", str(clone), "rev-parse", f"{ref}^{{commit}}")
     date = git("-C", str(clone), "log", "-1", "--format=%cI", commit)
     with tempfile.TemporaryDirectory() as td:
@@ -460,6 +643,14 @@ def sync(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the command-line interface: sync a fork ref, or verify the vendored copy.
+
+    Args:
+        argv: Command-line arguments without the program name, or None for ``sys.argv``.
+
+    Returns:
+        Process exit status: 0 on success, 1 on failure.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     ap.add_argument("--ref", help="fork tag or commit")
     group = ap.add_mutually_exclusive_group()

@@ -1,4 +1,19 @@
-"""findhub-contract. See docs/rewrite/repo-layout.md."""
+"""Shared HTTP contract between the findhub gateway and the tracker.
+
+The gateway (the only component that talks to Google Find Hub, GPL-3.0) and the
+tracker (polling, history, notifications) communicate only over HTTP. This
+package defines that contract and must never import the gateway or the tracker.
+
+It provides:
+
+- Wire models (``models``): pydantic models for the JSON bodies, with aware UTC datetimes
+  and RFC 9457 problem bodies.
+- Errors (``errors``): ``GatewayError`` and one subclass per problem code, plus
+  ``GatewayUnreachable`` for transport failures.
+- ``GatewayClient`` (``client``): a thin async httpx client for the gateway endpoints.
+
+See docs/rewrite/repo-layout.md for the package layout.
+"""
 
 from importlib.metadata import version
 
