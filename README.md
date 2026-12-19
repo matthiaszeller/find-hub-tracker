@@ -64,9 +64,8 @@ Log in once on a machine with Chrome. This writes `data/secrets/secrets.json`;
 it holds your Google credentials and must never be committed or shared.
 
 ```bash
-uv sync --package findhub-gateway --extra auth
-uv run findhub-auth --out data/secrets/secrets.json
-uv run findhub-auth --out data/secrets/secrets.json --check   # verify it works
+uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/secrets.json
+uv run findhub-auth --out data/secrets/secrets.json --check   # verify it works (no browser)
 ```
 
 Run the gateway with the real backend, then the tracker:
@@ -84,7 +83,7 @@ uv run findhub-tracker run
 
 If Google revokes the login, `findhub-tracker status` shows the gateway auth state and
 the tracker notifies you. Re-authenticate with
-`uv run findhub-auth --out data/secrets/secrets.json --reauth`, then restart the gateway.
+`uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/secrets.json --reauth`, then restart the gateway.
 
 ### 5. Configuration
 

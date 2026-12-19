@@ -26,6 +26,8 @@ dependencies = [
 auth = [
     "selenium>=4.25",
     "undetected-chromedriver>=3.5.5",
+    # undetected-chromedriver imports distutils, removed from the stdlib; setuptools shims it
+    "setuptools>=75",
 ]
 
 [project.scripts]

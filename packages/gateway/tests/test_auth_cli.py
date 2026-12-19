@@ -142,6 +142,7 @@ def h(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
     monkeypatch.setattr(auth_cli, "load_fork", harness.load)
     monkeypatch.setattr(auth_cli, "fork_module", harness.fork_module)
     monkeypatch.setattr(adapter, "fork_module", harness.fork_module)
+    monkeypatch.setattr(auth_cli, "_missing_browser_extra", lambda: None)
     monkeypatch.delenv(ENV, raising=False)
     return harness
 
@@ -253,3 +254,24 @@ def test_check(
     assert capsys.readouterr().out.strip() == word
     assert h.calls == []
     assert ENV not in os.environ
+
+
+def test_preflight_blocks_before_fork(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.undo()
+    real = auth_cli.importlib.import_module
+
+    def fake_import(name: str) -> Any:
+        if name == "undetected_chromedriver":
+            raise ModuleNotFoundError("No module named 'distutils'")
+        return real(name)
+
+    monkeypatch.setattr(auth_cli, "load_fork", lambda out: pytest.fail("fork loaded"))
+    monkeypatch.setattr(auth_cli.importlib, "import_module", fake_import)
+    monkeypatch.setattr(auth_cli, "_BROWSER_MODULES", ("undetected_chromedriver",))
+    assert auth_cli.run(["--out", str(h.out)]) == 1
+    out = capsys.readouterr().out
+    assert "distutils" in out
+    assert "--extra auth" in out
+    assert h.calls == []

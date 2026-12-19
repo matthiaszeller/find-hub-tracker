@@ -663,8 +663,11 @@ Device listing reuses `google.adapter.fetch_devices` (shared with `GoogleBackend
 - Do not set `GOOGLEFINDMY_CONTAINER_LOGIN` (it changes Chrome handling and texts for noVNC).
 - `--check`: no browser; print `read_auth_state(out)` and exit 0 if `ok` else 2.
 - Output via `sys.stdout.write` (T20). Exit codes: 0 ok, 2 incomplete, the fork's `SystemExit`
-  codes pass through. Selenium import errors -> message "install with
-  `uv sync --package findhub-gateway --extra auth`", exit 1.
+  codes pass through. Before the fork's flow (and its "Press Enter"), a preflight imports
+  `selenium` and `undetected_chromedriver`; any ImportError (also a missing `distutils`,
+  which the extra's `setuptools` provides on 3.12+) -> message "run it with
+  `uv run --package findhub-gateway --extra auth findhub-auth ...`", exit 1. The fork
+  catches its own ImportError, so this check must come first.
 
 **Done when.** Tests monkeypatch every seam with recording fakes and assert call order,
 env vars, restore-on-failure, `--check` codes; no selenium needed in the test env.
@@ -944,8 +947,8 @@ corrected; follow it).
   gateway that is `down` for auth must not keep the tracker from starting and alerting);
   `DATABASE_URL=sqlite:////data/tracker.db`; `env_file: .env`; `restart: unless-stopped`.
 - `.env.example` lists every tracker and gateway env var from P2/P4/P11 with defaults.
-- README: Python 3.15 + uv; host auth (`uv sync --package findhub-gateway --extra auth`,
-  `uv run findhub-auth --out data/secrets/secrets.json`), `docker compose up -d`,
+- README: Python 3.15 + uv; host auth in one command (a plain `uv run` drops the extra:
+  `uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/secrets.json`), `docker compose up -d`,
   `docker compose exec tracker findhub-tracker status`, re-auth = run `findhub-auth` then
   `docker compose restart gateway`, dev mode `GATEWAY_BACKEND=fake`, fork update routine
   (`sync_fork.py --ref <tag>`, tests, read the vendored DeprecationWarning report, review the

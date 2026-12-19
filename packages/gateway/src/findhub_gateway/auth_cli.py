@@ -8,6 +8,7 @@ SIGTERM machinery, and writes a complete ``secrets.json``. Needs the ``auth`` ex
 import argparse
 import asyncio
 import contextlib
+import importlib
 import logging
 import os
 import sys
@@ -27,7 +28,26 @@ EXIT_OK: Final = 0
 EXIT_MISSING_EXTRA: Final = 1
 EXIT_INCOMPLETE: Final = 2
 _CONNECTION_LIMIT: Final = 16
-_INSTALL_HINT: Final = "install with `uv sync --package findhub-gateway --extra auth`"
+_INSTALL_HINT: Final = (
+    "run it with `uv run --package findhub-gateway --extra auth findhub-auth ...`"
+    " (a plain `uv run` drops the extra)"
+)
+
+
+_BROWSER_MODULES: Final = ("selenium", "undetected_chromedriver")
+
+
+def _missing_browser_extra() -> str | None:
+    """Why the browser login cannot start (None if it can); before the fork's flow runs.
+
+    The fork catches its own ImportError and only prints a pip hint, so check here first.
+    """
+    for name in _BROWSER_MODULES:
+        try:
+            importlib.import_module(name)
+        except ImportError as exc:
+            return f"{name}: {exc}"
+    return None
 
 
 def _write(text: str) -> None:
@@ -104,6 +124,9 @@ def run(argv: Sequence[str] | None = None) -> int:
         _write(state.value)
         return _exit_code(state)
 
+    if (problem := _missing_browser_extra()) is not None:
+        _write(f"browser login needs extra packages ({problem}); {_INSTALL_HINT}")
+        return EXIT_MISSING_EXTRA
     fork = load_fork(out)
     os.environ[fork_module("KeyBackup.shared_key_retrieval")._ENV_CLI_PROCESS] = "1"
     fork._configure_cli_logging(debug_flag=args.debug, env=os.environ)
