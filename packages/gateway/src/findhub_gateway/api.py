@@ -56,7 +56,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        await backend.start()
+        try:
+            async with asyncio.timeout(settings.push_restart_timeout_s):
+                await backend.start()
+        except Exception:  # includes the timeout; the watchdog takes over from here
+            log.exception("backend start failed; the push watchdog will retry")
         await watchdog.check_once()
         watchdog_task = asyncio.create_task(watchdog.run(), name="push-watchdog")
         try:

@@ -2,13 +2,14 @@
 
 import asyncio
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from findhub_gateway.google import fcm
 from findhub_gateway.google.bootstrap import fork_module
-from findhub_gateway.google.fcm import FcmPushChannel, ReceiverProxy
+from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError, ReceiverProxy
 from findhub_gateway.google.session import GoogleSession
 
 from .conftest import FakeReceiver
@@ -38,11 +39,18 @@ async def test_proxy_forwards_unknown_attributes() -> None:
 
 
 @pytest.fixture
-async def channel(tmp_path: Path, fake_receiver: FakeReceiver, fork: Any) -> FcmPushChannel:
-    session = GoogleSession(tmp_path / "secrets.json")
-    session.main = fork
-    session.cache = object()
-    return FcmPushChannel(session)
+async def channel(
+    tmp_path: Path, fake_receiver: FakeReceiver, fork: Any, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[FcmPushChannel]:
+    token_cache = fork_module("Auth.token_cache")
+    monkeypatch.setattr(token_cache, "_INSTANCES", {}, raising=False)
+    monkeypatch.setitem(token_cache._STATE, "default_entry_id", None)
+    path = tmp_path / "secrets.json"
+    path.write_text('{"aas_token": "a", "shared_key": "k"}')
+    session = GoogleSession(path)
+    await session.open()
+    yield FcmPushChannel(session)
+    await session.close()
 
 
 async def test_start_installs_proxy_as_provider(
@@ -98,3 +106,12 @@ async def test_stop_is_bounded(
     monkeypatch.setattr(fcm, "_STOP_TIMEOUT_S", 0.05)
     await channel.start()
     await asyncio.wait_for(channel.stop(), 5)
+
+
+async def test_stopped_channel_has_no_proxy(
+    channel: FcmPushChannel, fake_receiver: FakeReceiver
+) -> None:
+    await channel.start()
+    await channel.stop()
+    with pytest.raises(PushNotStartedError):
+        _ = channel.proxy

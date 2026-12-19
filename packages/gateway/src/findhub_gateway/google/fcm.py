@@ -15,6 +15,10 @@ _STOP_TIMEOUT_S = 10
 _ENTRY_ID = ""  # the standalone setup initialises the receiver for entry ""
 
 
+class PushNotStartedError(RuntimeError):
+    """The push channel has no receiver: not started yet, failed to start, or stopped."""
+
+
 class ReceiverProxy:
     """Stands in for the receiver towards the fork's locate code and records pushes.
 
@@ -71,11 +75,13 @@ class FcmPushChannel:
     def proxy(self) -> ReceiverProxy:
         """The receiver proxy; only valid after ``start``."""
         if self._proxy is None:
-            raise RuntimeError("push channel not started")
+            raise PushNotStartedError("push channel not started")
         return self._proxy
 
     async def start(self) -> None:
-        """Create the receiver and install the proxy as the fork's receiver provider."""
+        """Open the session if needed, create the receiver, install the proxy as the provider."""
+        if not self._session.is_open:
+            await self._session.open()
         receiver = await self._session.main._setup_fcm_receiver(self._session.cache)
         proxy = ReceiverProxy(receiver)
         location_request = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")
@@ -86,6 +92,7 @@ class FcmPushChannel:
     async def stop(self) -> None:
         """Stop the receiver, bounded."""
         receiver, self._receiver = self._receiver, None
+        self._proxy = None
         if receiver is None:
             return
         try:

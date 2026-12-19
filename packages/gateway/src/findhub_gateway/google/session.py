@@ -1,5 +1,6 @@
 """The fork's token cache and one shared HTTP session, as the fork's CLI sets them up."""
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -61,12 +62,18 @@ class GoogleSession:
 
     async def open(self) -> None:
         """Load the fork, register the file cache and create the HTTP session."""
-        self.main = load_fork(self._secrets_path, self._fork_log_level)
-        self.cache = self.main._register_file_cache("")
+        # Blocking imports and file reads: in a thread so a caller's timeout can bound them.
+        self.main = await asyncio.to_thread(load_fork, self._secrets_path, self._fork_log_level)
+        self.cache = await asyncio.to_thread(self.main._register_file_cache, "")
         await self.main._clear_stale_adm_token(self.cache)
         # enable_cleanup_closed is a deprecated no-op on Python >= 3.12.7 and is left out.
         self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=_CONNECTION_LIMIT))
         self._opened = True
+
+    @property
+    def is_open(self) -> bool:
+        """Whether ``open`` has completed and ``close`` has not run since."""
+        return self._opened
 
     async def close(self) -> None:
         """Close the HTTP session and flush the cache; safe to call twice."""

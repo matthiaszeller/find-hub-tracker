@@ -85,24 +85,63 @@ async def test_queued_call_times_out() -> None:
     assert svc.in_flight() == 0
 
 
-async def test_joiner_times_out_creator_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_joiner_outlives_creator_timeout() -> None:
     fake = FakeGoogle([Device(id="d1", name="Keys")])
-    fake.delay_s["d1"] = 0.3
+    fake.delay_s["d1"] = 1.3
     fake.reports["d1"] = [report(1)]
     svc = make(fake)
-
-    real_timeout = asyncio.timeout
-    # joiner uses a fractional deadline: patch asyncio.timeout only for the second call
-    creator = asyncio.create_task(svc.locate("d1", 5))
+    first = asyncio.create_task(svc.locate("d1", 1))
     await asyncio.sleep(0.02)
-    monkeypatch.setattr(asyncio, "timeout", lambda _s: real_timeout(0.05))
+    joiner = await svc.locate("d1", 3)
+    assert len(joiner.reports) == 1
     with pytest.raises(GatewayError) as exc:
-        await svc.locate("d1", 5)
-    monkeypatch.undo()
+        await first
     assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
-    result = await creator
-    assert len(result.reports) == 1
+    assert exc.value.title == "No location reply within 1 s"
     assert fake.locate_calls["d1"] == 1
+
+
+async def test_creator_succeeds_when_joiner_times_out() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.delay_s["d1"] = 1.3
+    fake.reports["d1"] = [report(1)]
+    svc = make(fake)
+    creator = asyncio.create_task(svc.locate("d1", 3))
+    await asyncio.sleep(0.02)
+    with pytest.raises(GatewayError) as exc:
+        await svc.locate("d1", 1)
+    assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
+    assert exc.value.title == "No location reply within 1 s"
+    assert len((await creator).reports) == 1
+    assert fake.locate_calls["d1"] == 1
+
+
+async def test_shared_task_cancelled_when_last_waiter_leaves() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    cancelled = asyncio.Event()
+
+    async def hang(device_id: str, name: str) -> list[LocationReport]:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return []
+
+    fake.locate = hang  # type: ignore[method-assign]
+    svc = make(fake)
+    a = asyncio.create_task(svc.locate("d1", 5))
+    await asyncio.sleep(0.02)
+    b = asyncio.create_task(svc.locate("d1", 5))
+    await asyncio.sleep(0.02)
+    a.cancel()
+    await asyncio.sleep(0.02)
+    assert not cancelled.is_set()  # b still waits
+    assert svc.in_flight() == 1
+    b.cancel()
+    async with asyncio.timeout(1):
+        await cancelled.wait()
+    assert svc.in_flight() == 0
 
 
 async def test_backend_error_propagates_to_all() -> None:

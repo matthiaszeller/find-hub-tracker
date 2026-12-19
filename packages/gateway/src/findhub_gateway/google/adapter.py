@@ -10,7 +10,7 @@ from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 from findhub_gateway.errors import GatewayError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
-from findhub_gateway.google.fcm import FcmPushChannel
+from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
 from findhub_gateway.google.mapping import device_from_row, report_from_row, type_name
 from findhub_gateway.google.session import GoogleSession, read_auth_state
 from findhub_gateway.push import PushChannel
@@ -25,13 +25,16 @@ class GoogleBackend:
     def __init__(self, settings: GatewaySettings) -> None:
         self._settings = settings
         self._session = GoogleSession(settings.secrets_path, fork_log_level=settings.fork_log_level)
-        self._open = False
         self._skipped_state: AuthState | None = None
         self._channel: FcmPushChannel | None = None
         self._on_push_failure: Callable[[], None] = _no_hook
 
     async def start(self) -> None:
-        """Open the session if credentials are ``ok``; otherwise stay down (no hot reload)."""
+        """Bring up session and push channel if credentials are ``ok`` (no hot reload).
+
+        A failure is logged and leaves the channel unstarted: it reports unhealthy and the
+        push watchdog's restart retries, ending in its give-up path. It never propagates.
+        """
         state = read_auth_state(self._settings.secrets_path)
         if state is not AuthState.OK:
             self._skipped_state = state
@@ -41,23 +44,19 @@ class GoogleBackend:
                 state.value,
             )
             return
-        await self._session.open()
-        self._open = True
-        # Kept even if its start fails, so the watchdog can restart it.
+        # Kept even if its start fails, so the watchdog can restart it; its start opens the session.
         self._channel = FcmPushChannel(self._session)
         try:
             await self._channel.start()
         except Exception:
-            _LOGGER.exception("starting the FCM receiver failed; the watchdog will retry")
+            _LOGGER.exception("starting the Google backend failed; the watchdog will retry")
 
     async def stop(self) -> None:
         """Stop the push channel, then close the session."""
         channel, self._channel = self._channel, None
         if channel is not None:
             await channel.stop()
-        if self._open:
-            self._open = False
-            await self._session.close()
+        await self._session.close()
 
     def set_push_failure_hook(self, hook: Callable[[], None]) -> None:
         """Set the callback run when a locate sees a push problem (``create_app`` sets it)."""
@@ -75,8 +74,10 @@ class GoogleBackend:
 
     async def list_devices(self) -> list[Device]:
         """List devices from Google; every failure maps to a ``GatewayError``."""
-        if not self._open or self.auth_state() is not AuthState.OK:
+        if self.auth_state() is not AuthState.OK:
             raise GatewayError(ProblemCode.AUTH_REQUIRED)
+        if not self._session.is_open:
+            raise GatewayError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
         try:
             async with asyncio.timeout(self._settings.devices_timeout_s):
                 return await fetch_devices(self._session.http, self._session.cache)
@@ -90,11 +91,11 @@ class GoogleBackend:
         ``locate_timeout``; with a push seen the device answered and nothing is known.
         """
         channel = self._channel
-        if channel is None or not self._open or self.auth_state() is not AuthState.OK:
+        if channel is None or self.auth_state() is not AuthState.OK:
             raise GatewayError(ProblemCode.AUTH_REQUIRED)
-        proxy = channel.proxy
-        proxy.begin(device_id)
         try:
+            proxy = channel.proxy
+            proxy.begin(device_id)
             request = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")
             rows: list[dict[str, Any]] = await request.get_location_data_for_device(
                 device_id,
@@ -103,6 +104,9 @@ class GoogleBackend:
                 cache=self._session.cache,
                 namespace="",
             )
+        except PushNotStartedError as exc:
+            self._on_push_failure()
+            raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started") from exc
         except Exception as exc:
             raise map_exception(exc, self._session, self._on_push_failure) from exc
         if not rows:

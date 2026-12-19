@@ -5,7 +5,14 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
-from findhub_contract import AuthState, Device, LocateResult, LocationReport, ProblemCode
+from findhub_contract import (
+    MAX_LOCATE_TIMEOUT_S,
+    AuthState,
+    Device,
+    LocateResult,
+    LocationReport,
+    ProblemCode,
+)
 
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
@@ -49,6 +56,7 @@ class LocateService:
         self._now = now
         self._sem = asyncio.Semaphore(max_concurrent)
         self._inflight: dict[str, asyncio.Task[list[LocationReport]]] = {}
+        self._waiters: dict[str, int] = {}
 
     def in_flight(self) -> int:
         return len(self._inflight)
@@ -61,18 +69,20 @@ class LocateService:
         if not self._push_ready():
             raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")
 
-        loop = asyncio.get_running_loop()
-        task = self._inflight.get(device.id)
+        key = device.id
+        task = self._inflight.get(key)
         if task is None:
-            task = asyncio.create_task(self._run(device, loop.time() + timeout_s, timeout_s))
-            self._inflight[device.id] = task
-            key = device.id
+            task = asyncio.create_task(self._run(device))
+            self._inflight[key] = task
             task.add_done_callback(lambda t: self._finished(key, t))
+        self._waiters[key] = self._waiters.get(key, 0) + 1
         try:
             async with asyncio.timeout(timeout_s):
                 reports = await asyncio.shield(task)
         except TimeoutError:
             raise _timeout_error(timeout_s) from None
+        finally:
+            self._leave(key, task)
         return LocateResult(
             device_id=device.id,
             requested_at=requested_at,
@@ -80,16 +90,28 @@ class LocateService:
             reports=_normalise(reports),
         )
 
+    def _leave(self, key: str, task: asyncio.Task[list[LocationReport]]) -> None:
+        """A caller stopped waiting; the last one out cancels the shared task."""
+        if self._inflight.get(key) is not task:
+            return
+        self._waiters[key] -= 1
+        if self._waiters[key] == 0 and not task.done():
+            del self._inflight[key]
+            del self._waiters[key]
+            task.cancel()
+
     def _finished(self, key: str, task: asyncio.Task[list[LocationReport]]) -> None:
         if self._inflight.get(key) is task:
             del self._inflight[key]
+            self._waiters.pop(key, None)
         exc = None if task.cancelled() else task.exception()
         if exc is not None and not isinstance(exc, GatewayError):
             log.error("locate failed", exc_info=exc)
 
-    async def _run(self, device: Device, deadline: float, timeout_s: int) -> list[LocationReport]:
+    async def _run(self, device: Device) -> list[LocationReport]:
+        """The shared call, bounded by the longest deadline a caller may ask for."""
         try:
-            async with asyncio.timeout_at(deadline), self._sem:
+            async with asyncio.timeout(MAX_LOCATE_TIMEOUT_S), self._sem:
                 return await self._backend.locate(device.id, device.name)
         except TimeoutError:
-            raise _timeout_error(timeout_s) from None
+            raise _timeout_error(MAX_LOCATE_TIMEOUT_S) from None
