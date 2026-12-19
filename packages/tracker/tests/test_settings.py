@@ -10,6 +10,7 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.gateway_url == "http://gateway:8080/v1"
     assert s.gateway_token is None
     assert s.poll_interval_s == 300
+    assert s.retry_interval_s == 30
     assert s.notifier == "log"
 
 
@@ -39,3 +40,11 @@ def test_reads_env_names(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (s.locate_concurrency, s.move_threshold_m, s.locate_fail_threshold) == (4, 250.5, 5)
     assert (s.gateway_down_after_cycles, s.retention_days) == (3, 7)
     assert (s.healthchecks_url, s.log_level) == ("https://hc/abc", "DEBUG")
+
+
+def test_retry_interval_env_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RETRY_INTERVAL_S", "5")
+    assert TrackerSettings(_env_file=None).retry_interval_s == 5
+    monkeypatch.setenv("RETRY_INTERVAL_S", "0")
+    with pytest.raises(ValueError):
+        TrackerSettings(_env_file=None)

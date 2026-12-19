@@ -36,6 +36,28 @@ class CycleReport:
     failed: int
     new_fixes: int
     events: int
+    skipped: bool = False
+    """True if the gateway was not locatable (so probing ``/health`` may retry sooner).
+
+    A failed device listing is not a skip: it stays on the regular schedule.
+    """
+
+
+def _skip_reason(health: Health | None) -> str:
+    if health is None:
+        return "gateway unreachable"
+    if health.auth.state is not AuthState.OK:
+        return f"auth {health.auth.state.value}"
+    return f"gateway {health.status.value}"
+
+
+async def _wait(stop: asyncio.Event, delay: float) -> None:
+    """Sleep ``delay`` seconds, or until ``stop`` is set."""
+    try:
+        async with asyncio.timeout(delay):
+            await stop.wait()
+    except TimeoutError:
+        pass
 
 
 type _Outcome = LocateResult | GatewayError
@@ -66,8 +88,12 @@ class TrackerService:
         )
         self._last_prune: datetime | None = None
 
-    async def run_cycle(self) -> CycleReport:
-        """Run one polling cycle. Gateway failures are handled; others propagate."""
+    async def run_cycle(self, *, early: bool = False) -> CycleReport:
+        """Run one polling cycle. Gateway failures are handled; others propagate.
+
+        Args:
+            early: Only affects the log line: the cycle was started by a successful probe.
+        """
         at = self._now()
         events: list[DomainEvent] = []
         await self._maybe_prune(at)
@@ -80,7 +106,8 @@ class TrackerService:
         )
         devices: list[Device] | None = None
         devices_error: str | None = None
-        if locatable(health):
+        can_locate = locatable(health)
+        if can_locate:
             try:
                 devices = await self._source.devices()
             except GatewayError as e:
@@ -120,6 +147,20 @@ class TrackerService:
         await self._notify(events)
         if self._heartbeat is not None:
             await self._heartbeat.ping(ok=healthy)
+        prefix = "cycle (early, gateway recovered)" if early else "cycle"
+        if not can_locate:
+            _log.info("%s skipped: %s", prefix, _skip_reason(health))
+        elif devices_error is not None:
+            _log.info("%s: device list failed (%s)", prefix, devices_error)
+        else:
+            _log.info(
+                "%s: located=%d failed=%d new_fixes=%d events=%d",
+                prefix,
+                located,
+                failed,
+                new_fixes,
+                len(events),
+            )
         return CycleReport(
             started_at=at,
             healthy=healthy,
@@ -127,27 +168,59 @@ class TrackerService:
             failed=failed,
             new_fixes=new_fixes,
             events=len(events),
+            skipped=not can_locate,
         )
 
     async def run_forever(self, stop: asyncio.Event) -> None:
-        """Run cycles at a fixed rate until ``stop`` is set."""
+        """Run cycles at a fixed rate until ``stop`` is set.
+
+        After a skipped cycle, ``GET /health`` is probed every ``retry_interval_s``; once the
+        gateway is locatable a full cycle runs at once and the schedule restarts from it.
+        Probes never feed the health rules, the notifier or the heartbeat.
+        """
         loop = asyncio.get_running_loop()
         interval = self._settings.poll_interval_s
+        retry = self._settings.retry_interval_s
+        early = False
         while not stop.is_set():
             started = loop.time()
+            skipped = False
             try:
-                await self.run_cycle()
+                skipped = (await self.run_cycle(early=early)).skipped
             except Exception:
                 _log.exception("cycle failed")
                 if self._heartbeat is not None:
                     await self._heartbeat.ping(ok=False)
             # Fixed rate; an overrunning cycle starts the next one at once (no backlog).
-            delay = max(0.0, started + interval - loop.time())
+            deadline = started + interval
+            early = False
+            if skipped and retry < interval:
+                early = await self._probe_until(stop, deadline, retry)
+            else:
+                await _wait(stop, max(0.0, deadline - loop.time()))
+
+    async def _probe_until(self, stop: asyncio.Event, deadline: float, retry: float) -> bool:
+        """Probe health every ``retry`` seconds until ``deadline``; True if the gateway is up."""
+        loop = asyncio.get_running_loop()
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0 or stop.is_set():
+                return False
+            await _wait(stop, min(retry, remaining))
+            remaining = deadline - loop.time()
+            if remaining <= 0 or stop.is_set():
+                return False
             try:
-                async with asyncio.timeout(delay):
-                    await stop.wait()
+                async with asyncio.timeout(remaining):
+                    health = await self._source.health()
             except TimeoutError:
-                pass
+                return False
+            except Exception as e:
+                _log.debug("health probe failed: %r", e)
+                continue
+            if locatable(health):
+                return True
+            _log.debug("health probe: %s", _skip_reason(health))
 
     async def _health(self) -> Health | None:
         try:

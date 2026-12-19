@@ -1,6 +1,7 @@
 """TrackerService tests: fake source, recording notifier, in-memory store."""
 
 import asyncio
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -58,11 +59,20 @@ class TwoCycles(FakeSource):
 
 
 class Env:
-    def __init__(self, source: FakeSource, *, notifier: RecordingNotifier | None = None) -> None:
+    def __init__(
+        self,
+        source: FakeSource,
+        *,
+        notifier: RecordingNotifier | None = None,
+        poll_interval_s: float = 0.05,
+        retry_interval_s: float = 30,
+    ) -> None:
         self.clock = FixedClock()
         self.store = Store.from_url("sqlite://")
         self.notifier = notifier or RecordingNotifier()
-        self.settings = TrackerSettings(_env_file=None, poll_interval_s=0.05)
+        self.settings = TrackerSettings(
+            _env_file=None, poll_interval_s=poll_interval_s, retry_interval_s=retry_interval_s
+        )
         self.service = TrackerService(
             source=source,
             store=self.store,
@@ -229,3 +239,127 @@ async def test_devices_failing_with_ok_health_alerts_then_recovers() -> None:
     r = await env.service.run_cycle()
     assert r.healthy
     assert len(env.notifier.sent) == 2
+
+
+def _degraded() -> Health:
+    return make_health(HealthStatus.DEGRADED)
+
+
+async def _until(predicate: Any) -> None:
+    async with asyncio.timeout(1):
+        while not predicate():  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+
+
+async def test_probe_triggers_early_cycle(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    src = source_with(result(report()), health=[_degraded(), _degraded(), make_health()])
+    env = Env(src, poll_interval_s=30, retry_interval_s=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await _until(lambda: src.locate_calls.get("d1", 0) == 1)
+    stop.set()
+    async with asyncio.timeout(1):
+        await task
+    assert src.health_calls == 4  # cycle, two probes (one degraded), then the early cycle
+    messages = [r.getMessage() for r in caplog.records if r.name == "findhub_tracker.service"]
+    assert "cycle skipped: gateway degraded" in messages
+    assert "cycle (early, gateway recovered): located=1 failed=0 new_fixes=1 events=0" in messages
+
+
+async def test_probes_do_not_feed_rules() -> None:
+    src = source_with(result(report()), health=[_degraded()])
+    env = Env(src, poll_interval_s=30, retry_interval_s=0.005)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await _until(lambda: src.health_calls >= 8)
+    stop.set()
+    async with asyncio.timeout(1):
+        await task
+    assert env.notifier.sent == []  # one regular cycle only; probes are not unhealthy cycles
+
+
+async def test_down_gateway_alerts_after_regular_cycles() -> None:
+    src = source_with(result(report()), health=[GatewayUnreachable()])
+    env = Env(src, poll_interval_s=0.05, retry_interval_s=0.005)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await _until(lambda: len(env.notifier.sent) == 1)
+    stop.set()
+    async with asyncio.timeout(1):
+        await task
+    assert len(env.notifier.sent) == 1
+    assert src.health_calls > 2  # regular cycles plus probes
+
+
+async def test_no_probing_when_retry_not_below_poll() -> None:
+    src = source_with(result(report()), health=[_degraded()])
+    env = Env(src, poll_interval_s=0.05, retry_interval_s=0.05)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await asyncio.sleep(0.12)
+    stop.set()
+    async with asyncio.timeout(1):
+        await task
+    assert src.health_calls <= 3  # only regular cycles
+
+
+async def test_stop_during_probing_is_prompt() -> None:
+    src = source_with(result(report()), health=[_degraded()])
+    env = Env(src, poll_interval_s=30, retry_interval_s=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await _until(lambda: src.health_calls >= 3)
+    stop.set()
+    async with asyncio.timeout(0.5):
+        await task
+
+
+async def test_probe_errors_are_quiet_and_do_not_stop_probing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    src = source_with(
+        result(report()),
+        health=[_degraded(), GatewayUnreachable(), RuntimeError("x"), make_health()],
+    )
+    env = Env(src, poll_interval_s=30, retry_interval_s=0.005)
+    stop = asyncio.Event()
+    task = asyncio.create_task(env.service.run_forever(stop))
+    await _until(lambda: src.locate_calls.get("d1", 0) == 1)
+    stop.set()
+    async with asyncio.timeout(1):
+        await task
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_cycle_summary_line(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    env = Env(source_with(result(report())))
+    r = await env.service.run_cycle()
+    assert not r.skipped
+    lines = [m for m in (x.getMessage() for x in caplog.records) if m.startswith("cycle")]
+    assert lines == ["cycle: located=1 failed=0 new_fixes=1 events=0"]
+
+
+@pytest.mark.parametrize(
+    ("health", "reason"),
+    [
+        ([make_health(HealthStatus.DOWN, AuthState.MISSING)], "auth missing"),
+        ([GatewayUnreachable()], "gateway unreachable"),
+        ([make_health(HealthStatus.DEGRADED)], "gateway degraded"),
+    ],
+)
+async def test_skipped_cycle_line(
+    caplog: pytest.LogCaptureFixture, health: list[Any], reason: str
+) -> None:
+    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    r = await Env(source_with(result(report()), health=health)).service.run_cycle()
+    assert r.skipped
+    lines = [m for m in (x.getMessage() for x in caplog.records) if m.startswith("cycle")]
+    assert lines == [f"cycle skipped: {reason}"]
+
+
+async def test_devices_failure_is_not_a_skip() -> None:
+    r = await Env(FakeSource(devices=[GatewayUnreachable()])).service.run_cycle()
+    assert not r.skipped

@@ -809,7 +809,7 @@ fixes, prune count, FK enforced.
 class TrackerSettings(BaseSettings):
     gateway_url: str = "http://gateway:8080/v1"; gateway_token: SecretStr | None = None   # GATEWAY_URL, GATEWAY_TOKEN
     database_url: str = "sqlite:///data/tracker/tracker.db"                            # DATABASE_URL
-    poll_interval_s: float = 300; locate_timeout_s: int = DEFAULT_LOCATE_TIMEOUT_S; locate_concurrency: int = 2   # POLL_INTERVAL_S, LOCATE_TIMEOUT_S, LOCATE_CONCURRENCY
+    poll_interval_s: float = 300; retry_interval_s: float = 30 (>0); locate_timeout_s: int = DEFAULT_LOCATE_TIMEOUT_S; locate_concurrency: int = 2   # POLL_INTERVAL_S, RETRY_INTERVAL_S, LOCATE_TIMEOUT_S, LOCATE_CONCURRENCY
     move_threshold_m: float = 100                                                     # MOVE_THRESHOLD_M
     locate_fail_threshold: int = 3; gateway_down_after_cycles: int = 2                # LOCATE_FAIL_THRESHOLD, GATEWAY_DOWN_AFTER_CYCLES
     retention_days: int = 90                                                          # RETENTION_DAYS
@@ -861,7 +861,7 @@ read the env names above.
 
 ```python
 @dataclass(frozen=True) class CycleReport: started_at: datetime; healthy: bool; located: int
-    failed: int; new_fixes: int; events: int
+    failed: int; new_fixes: int; events: int; skipped: bool = False
 class TrackerService:
     def __init__(self, *, source: LocationSource, store: Store, notifier: Notifier,
                  heartbeat: Heartbeat | None, settings: TrackerSettings,
@@ -887,6 +887,14 @@ class TrackerService:
 - Schedule: fixed rate; next start = previous start + interval; an overrunning cycle starts
   the next one immediately (no backlog). `stop` ends the wait at once and lets the running
   cycle finish (bounded by locate timeouts).
+- Skipped cycle (`CycleReport.skipped`: health not `locatable`; a failed device listing is not a
+  skip): until the next regular tick, `run_forever` probes only `GET /health` every
+  `retry_interval_s` (no probing if >= `poll_interval_s`). Probes do not feed the rules, notifier
+  or heartbeat and log at DEBUG. When a probe finds the gateway locatable, a full cycle runs at
+  once and the fixed-rate schedule restarts from its start. `GatewayDown` timing is unchanged
+  (counted in regular cycles).
+- One INFO line per cycle (`cycle: located=.. failed=.. new_fixes=.. events=..`, or
+  `cycle skipped: <reason>`); the CLI sets `httpx`/`httpcore` loggers to WARNING.
 - Store calls via `asyncio.to_thread`. Any unexpected exception in a cycle is logged with
   traceback and the loop continues.
 

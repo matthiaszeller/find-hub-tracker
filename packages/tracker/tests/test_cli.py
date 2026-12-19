@@ -4,6 +4,7 @@ import csv
 import functools
 import io
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -132,3 +133,11 @@ def test_export_json_to_file(db: Store, tmp_path: Path) -> None:
 
 def test_export_ambiguous_device(db: Store) -> None:
     assert main(["export", "--device", "bag"]) == 2
+
+
+def test_setup_logging_quiets_httpx(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("httpx", "httpcore"):  # restore after the test
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.NOTSET)
+    cli._setup_logging("INFO")
+    assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING
+    assert logging.getLogger("httpcore").getEffectiveLevel() == logging.WARNING
