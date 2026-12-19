@@ -265,3 +265,23 @@ Import-linter contracts (land with the move phase):
 - **Rubric** §5 (handle the error where it is caught).
 - **Change** Set the timestamp only after success, in `services/retention.py`.
 - **Behaviour impact** a failed prune is retried next cycle (log lines only).
+
+## Triage (owner, 2026-12-19)
+
+All findings accepted. Bugs are fixed first, on today's structure. Phases in [../plan.md](../plan.md).
+
+| id | decision | phase |
+|---|---|---|
+| T-01 | accepted (layout in §2) | R06 |
+| T-02 | accepted; schema must stay identical (snapshot from R01) | R07 |
+| T-03 | accepted (async engine, caller-owned transaction) | R07 |
+| T-04 | accepted | R09 |
+| T-05 | accepted, incl. read-only commands failing on a missing database | R07 |
+| T-06 | accepted, option (a): delete `source.py`, no Protocol seam | R05 |
+| T-07 | accepted | R08 |
+| T-08 | accepted | R08 |
+| T-09 | accepted | R09 |
+| T-10 | accepted | R09 |
+| T-11 | accepted (bug) | R02 |
+| T-12 | accepted (bug): every code has an explicit policy, unknown codes count, `device_not_found` also refreshes the device list | R02 |
+| T-13 | accepted (bug) | R02 |

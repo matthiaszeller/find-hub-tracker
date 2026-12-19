@@ -164,3 +164,15 @@ Checked and not raised as findings:
 - **Behaviour impact:** the tracker refuses to start when `LOCATE_TIMEOUT_S` is outside 5–120
   (today it starts and every cycle fails). `locate(timeout_s=0)` raises instead of using 65.
   Nothing changes on the wire.
+
+## Triage (owner, 2026-12-19)
+
+All findings accepted. Phases in [../plan.md](../plan.md).
+
+| id | decision | phase |
+|---|---|---|
+| C-01 | accepted; a body that arrived but does not parse gets client-side code `bad_response` | R05 |
+| C-02 | accepted; `GatewaySource` deleted (no Protocol seam), the gateway and heartbeat do not share an httpx client | R05 |
+| C-03 | accepted; lands first as a safety net | R01 |
+| C-04 | accepted; gateway's exception renamed `ProblemError` | R05 |
+| C-05 | accepted; fixed before the refactor | R02 |

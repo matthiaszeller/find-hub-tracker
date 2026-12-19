@@ -1,0 +1,261 @@
+# Refactor v2 — plan
+
+Step E of [workflow.md](workflow.md). Rubric: [../code-style.md](../code-style.md). Findings and
+owner triage: [findings/](findings/) (`C-`, `T-`, `G-` ids). Agents, branches and the per-phase
+loop: [../orchestration.md](../orchestration.md). Baseline: tag `rewrite-v1`, numbers in
+[baseline.md](baseline.md).
+
+## How to read a phase
+
+- **Must be true** and **Behaviour changes** are binding. If one is wrong or impossible, stop and
+  report. A behaviour change that is not listed is a bug in the phase.
+- *How* is the implementer's, within the rubric. The cited findings explain the problem and
+  propose a change; the proposal is guidance, not a spec.
+- Every phase is done only when `make check` is green and the phase's **Done when** holds.
+  Behaviour-pinning tests (gateway API tests, the R01 round-trip and schema tests, CLI output
+  tests, recorded Google fixtures) pass **unchanged**, except where the phase lists the change.
+- Every phase reruns `make stats` and reports the size and complexity change of the modules it
+  touched (two or three lines).
+- Read only the files the phase names, their tests, and the code they import.
+
+## Ruff and import-linter rollout
+
+R06 (tracker) and R10 (gateway) switch on ruff `C901` (max 10), `PLR0913` (max 5) and `PLR0915`,
+and `import-linter` (root dev dependency, `lint-imports` run by `make check`, contracts from the
+findings' target layouts). Existing violations get a per-file ignore or an `ignore_imports` entry,
+each with a comment naming the phase that removes it. That phase removes it. R14 checks that none
+is left.
+
+## Phase map
+
+| #   | Phase                                                   | Findings                 | Assignee    | Risk | Depends on | Parallel with |
+|-----|---------------------------------------------------------|--------------------------|-------------|------|------------|---------------|
+| R01 | Safety-net tests: client↔gateway round trip, DB schema  | C-03, T-02 (test)        | implementer | low  | —          | R02, R03      |
+| R02 | Tracker bugs: locate timeout bounds, cycle isolation, error policy, prune | C-05, T-11, T-12, T-13 | implementer | high | —   | R01, R03      |
+| R03 | Gateway bugs: startup failure, joiner deadline, proxy   | G-12, G-13, G-14         | implementer | high | —          | R01, R02      |
+| R04 | Gateway auth state read once                            | G-08 (behaviour)         | implementer | med  | R03        | R02           |
+| R05 | Contract errors and client; delete `GatewaySource`      | C-01, C-02, C-04, T-06   | implementer | high | R01–R04    | —             |
+| R06 | Tracker layout (move and split, no logic change)        | T-01                     | implementer | low  | R05        | R10–R13       |
+| R07 | Tracker persistence: SQLModel, async, transactions      | T-02, T-03, T-05         | implementer | high | R06        | gateway track |
+| R08 | Tracker services: one health notion, split the cycle    | T-07, T-08               | implementer | med  | R07        | gateway track |
+| R09 | Tracker wiring, notifier, CLI                            | T-04, T-09, T-10         | implementer | med  | R08        | gateway track |
+| R10 | Gateway layout (move and split, no logic change)        | G-01, G-06, G-10         | implementer | low  | R05        | R06–R09       |
+| R11 | Gateway API and wiring                                  | G-02, G-03, G-08, G-09   | implementer | high | R10        | tracker track |
+| R12 | Gateway locate, push, timeouts                          | G-05, G-07, G-09, G-11   | implementer | med  | R11        | tracker track |
+| R13 | Gateway host login out of the CLI                       | G-04                     | implementer | high | R10        | R11, R12 (other files) |
+| R14 | Close out                                               | workflow step G          | architect + chore | low | all | —           |
+
+Waves (owner reviews `dev`, fast-forwards `main`, tags `refactor/wN`):
+**W0** R01–R04 (bugs and safety net) · **W1** R05 (contract) · **W2** R06–R09 (tracker) and
+**W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14.
+
+---
+
+## W0 — bugs and safety net (today's structure)
+
+### R01 — Safety-net tests
+
+Tests only; no source changes.
+
+- Gateway `tests/test_contract_roundtrip.py`: the real `findhub_contract.GatewayClient` talks to
+  `create_app` with the FakeGoogle backend over `httpx.ASGITransport`. Covers health, devices,
+  a successful locate, a wrong token, and at least `auth_required`, `device_not_found` and
+  `locate_timeout` as the client sees them (code, HTTP status). This is the test that keeps both
+  sides of the contract honest through R05–R13.
+- Tracker `tests/test_schema_snapshot.py`: build the database with today's code on a temp file
+  and compare a normalised dump (tables, columns with type/nullability/default, indexes, unique
+  constraints, foreign keys) to a checked-in `tests/data/schema.txt`. R07 must keep it identical.
+
+**Done when** both tests pass on today's code and fail when the snapshot or a route's problem code
+is changed by hand (check once, then revert).
+
+### R02 — Tracker bugs (plus C-05's contract part)
+
+**Must be true**
+- `LOCATE_TIMEOUT_S` is bounded by the contract's locate-request min/max (use the contract's
+  constants, don't copy numbers); an out-of-range value fails at startup with a settings error.
+  `GatewayClient.locate(timeout_s=0)` is no longer turned into the default: only `None` means
+  default.
+- One device's unexpected exception during locate is logged with the device id and handled as a
+  failed locate of that device (counted, policy below); the other devices' locates continue and
+  the cycle completes.
+- Alerts decided in a cycle are not lost: if the cycle fails after the rules decided an alert,
+  either the alert is still sent or the rule state is not advanced (so it is decided again).
+- Locate error policy: one explicit, exhaustive table from every `ProblemCode` (and "unknown
+  code") to what the tracker does (count towards `LocateFailing`, alert now, or follow the health
+  path). Follow `docs/rewrite/gateway-api.md`'s "tracker should" guidance; anything it leaves open
+  counts. Unknown codes count. `device_not_found` counts and makes the next device listing use
+  `refresh=true`. The table goes in the report for review; a parametrised test pins every row.
+- A failed prune is retried on the next cycle (timestamp set only after success).
+
+**Behaviour changes** invalid `LOCATE_TIMEOUT_S` fails at startup; `LocateFailing` for codes that
+were ignored (`device_not_found`, `unauthorized`, `invalid_request`, unknown) or an alert where the
+table says so; occasional `refresh=true` listings; failed prunes retried. The test pinning the old
+ignore list (`tests/test_rules_health.py`) is meant to change.
+
+**Out of scope** moving code (R06), async persistence (R07), splitting `run_cycle` (R08).
+
+### R03 — Gateway bugs
+
+**Must be true**
+- A failure *or* a hang while starting the Google backend (loading the fork,
+  `GoogleSession.open`) never stops the process. Start is bounded by one named timeout; failure
+  goes through the push watchdog's restart / give-up path. While it isn't up: health 503
+  `degraded` then `down` as the watchdog decides, locate `push_unavailable`, devices
+  `internal_error` (G-12).
+- A shared locate task is bounded by the locate-request maximum (one named constant). Each caller
+  waits for its own `timeout_s`; its 504 names its own `timeout_s`. The shared task is cancelled
+  when its last waiter leaves (G-13).
+- `channel.proxy` is read inside the error mapping, and a stopped channel no longer returns its
+  old proxy (G-14).
+
+**Behaviour changes** exactly the three above. **Done when** tests for each, including a fake
+backend whose start raises and one whose start hangs.
+
+### R04 — Gateway auth state read once (G-08, option a)
+
+**Must be true** `secrets.json` is read once at backend start; the state, with the revoked /
+incomplete overrides, lives in the backend; no disk read per request. The `auth_required` detail
+says "run findhub-auth on the host, then restart the gateway"; README line on re-auth matches.
+
+**Behaviour changes** deleting or corrupting `secrets.json` at runtime no longer changes health;
+the detail text. **Out of scope** moving the check to one layer (R11).
+
+---
+
+## W1 — contract
+
+### R05 — Contract errors and client; delete `GatewaySource`
+
+**Must be true**
+- Contract errors: `GatewayError(code, *, status, title, detail)` for every problem response and
+  `GatewayUnreachable` when no usable response arrived. The nine subclasses, `_BY_CODE` and
+  `error_from_problem` are gone. `status` is the HTTP status. A response that arrived but whose
+  body does not parse is `GatewayError` with code `bad_response`, a client-side code that is
+  *not* part of the wire `ProblemCode` enum (gateway-api.md unchanged). The class docstring says
+  callers switch on `code`.
+- `GatewayClient` receives an `httpx.AsyncClient` (base URL, bearer token, transport timeouts set
+  by whoever builds it) and its default `locate_timeout_s`; a classmethod builds the usual one
+  from URL and token. No `transport` parameter. The tracker's heartbeat keeps its own httpx client
+  (the bearer token must never reach the heartbeat URL).
+- Tracker: `source.py` deleted; the service uses `GatewayClient` directly. Tracker tests use a
+  real `GatewayClient` on `httpx.MockTransport` driven by a scripted fake gateway in `tests/`.
+  The contract assertions in `tests/test_source.py` move to the contract's tests.
+  `bad_response` is in R02's policy table (counts).
+- Gateway: its exception is renamed `ProblemError` (C-04). Tracker names that clash with the
+  contract (`AuthRequired` event, `UtcDateTime`) are renamed in R06/R07, not here.
+
+**Behaviour changes** the client's Python API (above); `bad_response` instead of `unreachable` in
+logs and alerts for unparseable bodies. Wire format unchanged: R01 round-trip passes, with only the
+client construction adapted. `test_every_problem_code_maps_to_its_exception` is meant to change
+(assert code and status).
+
+---
+
+## W2 — tracker
+
+### R06 — Tracker layout
+
+Move and split modules into the target layout of [findings/tracker.md](findings/tracker.md) §2
+(`domain/`, `services/`, `persistence/`, `adapters/`, `app/`, `errors.py`), with tests mirroring
+the tree. **No logic changes**: functions move whole. Where a module's content is replaced later
+(Core tables, sync store), move it to its future home as is (`persistence/`). Rename the event
+`AuthRequired` to a name that doesn't clash with the contract. Switch on ruff and import-linter
+per the rollout section, with the contracts from §2.
+
+**Done when** the tree matches §2 (deviations listed with a reason), `lint-imports` passes with
+only commented ignores, no test changed except imports and location.
+
+### R07 — Tracker persistence
+
+**Must be true**
+- `domain/models.py`: one SQLModel class per table, which is also the domain object the rules
+  use; no parallel dataclass; conversions from contract models are constructors on these
+  classes. An aware-UTC column type (not named like the contract's `UtcDateTime`).
+  `first_seen_at` is readable.
+- Schema identical: R01's snapshot test passes unchanged; existing `tracker.db` files open and
+  work.
+- `persistence/database.py`: async engine on `aiosqlite` (WAL and foreign-key pragmas, in-memory
+  for tests), a separate `create_schema`, an `AsyncSession` factory. `persistence/queries.py`:
+  functions that take an `AsyncSession` and never begin, commit or open sessions.
+- One poll cycle: all network calls first, then one write transaction owned by the cycle. No
+  `asyncio.to_thread` left in the tracker; no Postgres code.
+- Only `run` creates the data directory and schema. `status`, `history` and `export` on a missing
+  database print a clear message and exit non-zero (`errors.DatabaseMissing`).
+- `DATABASE_URL`: `sqlite://` URLs are accepted and turned into `sqlite+aiosqlite://`; any other
+  scheme fails at startup. The engine is disposed on exit.
+- Dependencies: `sqlmodel`, `aiosqlite` added; Core table definitions removed.
+
+**Behaviour changes** read-only commands on a missing database; non-SQLite URL rejected; a cycle
+that fails after locating stores none of its fixes. Everything else (CLI output, notifications,
+stored rows) unchanged.
+
+### R08 — Tracker services
+
+**Must be true** one definition of "gateway usable / healthy / why skip" in `domain/health.py`
+used by the heartbeat and the cycle (the test-only third variant goes). The poll cycle, the
+scheduling loop and retention are separate (`services/poll_cycle.py`, `scheduler.py`,
+`retention.py`); no function over the ruff limits, and the R06 ignores for them are removed. Only
+the outermost loop catches `Exception`, and it logs. **Behaviour changes** none.
+
+### R09 — Tracker wiring, notifier, CLI
+
+**Must be true** `app/wiring.py` builds engine, session factory, gateway client, heartbeat,
+notifier, rules and services; only `app/` reads settings (the R06 ignore is removed). Objects
+receive collaborators, never build them. `notify.py` is split per the layout (notification
+content in `domain/`, `LogNotifier` in `adapters/`, the `Notifier` Protocol in `services/ports.py`
+documented as the seam for a second notifier). The heartbeat is a function or a small class with
+state, per rubric §2. The CLI is async throughout; formatting lives in one place
+(`app/commands.py`). **Behaviour changes** none: CLI output tests pass unchanged.
+
+---
+
+## W3 — gateway
+
+### R10 — Gateway layout
+
+Move and split into the target layout of [findings/gateway.md](findings/gateway.md)
+(`services/`, `google/`, `api/`, `app/`, `demo.py`, `errors.py`), tests mirroring it. **No logic
+changes.** `push.py` splits into `services/ports.py` and `services/watchdog.py`; `utcnow` moves
+out of it to one clock helper (G-06). `fake.py` splits into `demo.py` (DemoBackend) and the test
+fake in `tests/fakes.py` (G-10). Ruff and import-linter on per the rollout, with the four
+contracts from the findings; `auth_cli` → `google.bootstrap` and settings reads outside `app/` get
+commented ignores (removed in R13 and R11).
+
+### R11 — Gateway API and wiring
+
+**Must be true** `app/wiring.py` builds every service from settings; `api.create_app(services, *,
+token)` builds nothing. Routes are thin routers using `Depends`; token check in
+`api/security.py`; problem rendering and exception handlers in `api/problems.py`; `errors.py`
+renders nothing (G-09, rendering part). The auth state is checked in one layer, the services
+(G-08). No module outside `app/` reads settings. **Behaviour changes** none: API tests and the R01
+round trip pass unchanged.
+
+### R12 — Gateway locate, push, timeouts
+
+**Must be true** no `getattr` hook: `LocateService` reports push failures to the watchdog itself;
+`google/error_map.py` only maps, without side effects (G-05, G-09). Each timeout is set once, by
+the layer that owns it; the adapter's device-list timeout that never fires goes; the
+fork-limit `locate_timeout` message reads the fork's own constant instead of a hard-coded "30 s"
+(G-07). G-11's small items. **Behaviour changes** the `locate_timeout` detail text when the fork's
+limit hits.
+
+### R13 — Gateway host login out of the CLI
+
+**Must be true** the fork sign-in and bootstrap steps live in `google/login.py`, with a named
+timeout on every call (including the device listing), and reuse `GoogleSession`'s setup (one
+connection limit). `app/auth_cli.py` only parses arguments, prints and returns exit codes. The
+`auth_cli` import-linter ignore is removed. **Behaviour changes** none: `test_auth_cli.py` passes
+unchanged. **Done when** also: the owner runs `findhub-auth --check` and, once, a real login with
+`--reauth` on the host, and reports the result.
+
+---
+
+## W4 — close out
+
+### R14 — Close out (workflow step G)
+
+`make stats` into `docs/refactor/after.md` and a short before/after comparison in
+`baseline.md`; no ruff or import-linter ignores left; `docs/arch/*.md` and
+`docs/rewrite/repo-layout.md` updated (or the latter replaced by `docs/arch/`); README checked;
+lessons section in `docs/orchestration.md`; owner tags `refactor-v2` on `main`.

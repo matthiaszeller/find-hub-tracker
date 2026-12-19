@@ -270,3 +270,24 @@ Each subpackage `__init__` exports its public names. Import-linter contracts:
   checks for a started channel inside the mapped block and raises `PUSH_UNAVAILABLE`.
 - **Behaviour impact** yes, in that race only: 503 `push_unavailable` instead of 500
   `internal_error`.
+
+## Triage (owner, 2026-12-19)
+
+All findings accepted. Bugs are fixed first, on today's structure. Phases in [../plan.md](../plan.md).
+
+| id | decision | phase |
+|---|---|---|
+| G-01 | accepted (layout above) | R10 |
+| G-02 | accepted | R11 |
+| G-03 | accepted | R11 |
+| G-04 | accepted | R13 |
+| G-05 | accepted | R12 |
+| G-06 | accepted (split lands with the move) | R10 |
+| G-07 | accepted | R12 |
+| G-08 | accepted, option (a): auth state read once at start, no hot reload | R04 (behaviour), R11 (one check) |
+| G-09 | accepted | R11 (rendering), R12 (mapper side effects) |
+| G-10 | accepted | R10 |
+| G-11 | accepted | R12 |
+| G-12 | accepted (bug) | R03 |
+| G-13 | accepted (bug): each caller waits for its own `timeout_s` | R03 |
+| G-14 | accepted (bug) | R03 |
