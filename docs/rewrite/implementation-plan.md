@@ -48,23 +48,23 @@ next implementer never works from a stale interface.
 
 ## Phase map
 
-| # | Phase | Assignee | Risk | Depends on | Parallel with |
-|---|---|---|---|---|---|
-| 0 | Skeleton (branch `rewrite`, workspace, Python 3.15, tooling, CI, agents) | — | — | **done** | — |
-| 1 | Contract: models + client | implementer | low | 0 | 5 |
-| 2 | Gateway skeleton: settings, errors, FakeGoogle, devices, API | implementer | low | 1 | 5, tracker track |
-| 3 | Gateway LocateService: coalescing, cap, timeouts | implementer | high | 2 | 4, 5 |
-| 4 | Push watchdog + health composition | implementer | high | 2 | 3, 5 |
-| 5 | Vendoring: `sync_fork.py`, `_vendor/gfmy` @1.11.0, bootstrap, deps, integrity + 3.15 import tests | implementer | high | 0 | 1–4, tracker track |
-| 6 | Google adapter A: session/cache, auth state, devices | implementer | high | 2, 5 | 3, 4 |
-| 7 | Google adapter B: FCM channel, locate, error mapping, wiring | implementer | high | 3, 4, 6 | tracker track |
-| 8 | Host auth CLI `findhub-auth` | implementer | high | 6 | 7 |
-| 9 | Tracker domain + rules (pure) | implementer | low | 1 | gateway track |
-| 10 | Tracker store (SQLModel) | implementer | low | 9 | 11 |
-| 11 | Tracker settings, source, notifier, heartbeat | implementer | low | 9 | 10 |
-| 12 | Tracker service loop | implementer | high | 10, 11 | gateway track |
-| 13 | Tracker CLI | implementer | low | 12 | gateway track |
-| 14 | Dockerfiles, compose, `.env.example`, README | chore | low | 7, 8, 13 | — |
+| #  | Phase                                                                                             | Assignee    | Risk | Depends on | Parallel with      |
+|----|---------------------------------------------------------------------------------------------------|-------------|------|------------|--------------------|
+| 0  | Skeleton (branch `rewrite`, workspace, Python 3.15, tooling, CI, agents)                          | —           | —    | **done**   | —                  |
+| 1  | Contract: models + client                                                                         | implementer | low  | 0          | 5                  |
+| 2  | Gateway skeleton: settings, errors, FakeGoogle, devices, API                                      | implementer | low  | 1          | 5, tracker track   |
+| 3  | Gateway LocateService: coalescing, cap, timeouts                                                  | implementer | high | 2          | 4, 5               |
+| 4  | Push watchdog + health composition                                                                | implementer | high | 2          | 3, 5               |
+| 5  | Vendoring: `sync_fork.py`, `_vendor/gfmy` @1.11.0, bootstrap, deps, integrity + 3.15 import tests | implementer | high | 0          | 1–4, tracker track |
+| 6  | Google adapter A: session/cache, auth state, devices                                              | implementer | high | 2, 5       | 3, 4               |
+| 7  | Google adapter B: FCM channel, locate, error mapping, wiring                                      | implementer | high | 3, 4, 6    | tracker track      |
+| 8  | Host auth CLI `findhub-auth`                                                                      | implementer | high | 6          | 7                  |
+| 9  | Tracker domain + rules (pure)                                                                     | implementer | low  | 1          | gateway track      |
+| 10 | Tracker store (SQLModel)                                                                          | implementer | low  | 9          | 11                 |
+| 11 | Tracker settings, source, notifier, heartbeat                                                     | implementer | low  | 9          | 10                 |
+| 12 | Tracker service loop                                                                              | implementer | high | 10, 11     | gateway track      |
+| 13 | Tracker CLI                                                                                       | implementer | low  | 12         | gateway track      |
+| 14 | Dockerfiles, compose, `.env.example`, README                                                      | chore       | low  | 7, 8, 13   | —                  |
 
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
 
@@ -388,12 +388,13 @@ uv run python packages/gateway/scripts/sync_fork.py --verify     # hashes vs UPS
 ```python
 # google/bootstrap.py — the only place that touches sys.modules / env for the fork
 VENDOR_DIR: Final[Path]                         # .../_vendor/gfmy
-def load_fork(secrets_path: Path) -> ModuleType
+FORK_LOG_LEVEL: Final = "WARNING"               # default only; the gateway passes settings.fork_log_level
+def load_fork(secrets_path: Path, log_level: str | int = FORK_LOG_LEVEL) -> ModuleType
     # idempotent; sets os.environ["GOOGLEFINDMY_SECRETS_PATH"]; loads VENDOR_DIR/"main.py" with
     # importlib.util.spec_from_file_location under the name "custom_components.googlefindmy.main"
-    # (inserted into sys.modules before exec); asserts the virtual package __path__ == [str(VENDOR_DIR)]
-    # and that find_spec("homeassistant") is None (else RuntimeError); sets the
-    # "custom_components.googlefindmy" logger to FORK_LOG_LEVEL.
+    # (inserted into sys.modules before exec); asserts the virtual package __path__ == [str(VENDOR_DIR)];
+    # before exec, asserts find_spec("homeassistant") is None (else RuntimeError; afterwards the
+    # fork's stub finder answers it); sets the "custom_components.googlefindmy" logger to log_level.
 def fork_module(dotted: str) -> ModuleType     # import_module("custom_components.googlefindmy." + dotted)
 ```
 
@@ -466,9 +467,9 @@ table `path | sha256`.
 # session.py
 def read_auth_state(path: Path) -> AuthState
 class GoogleSession:
-    def __init__(self, secrets_path: Path) -> None
+    def __init__(self, secrets_path: Path, *, fork_log_level: str = "WARNING") -> None   # settings.fork_log_level
     main: ModuleType; cache: Any; http: aiohttp.ClientSession     # valid after open()
-    async def open(self) -> None   # load_fork; _register_file_cache(""); _clear_stale_adm_token(cache);
+    async def open(self) -> None   # load_fork(secrets_path, fork_log_level); _register_file_cache(""); _clear_stale_adm_token(cache);
                                    # aiohttp.ClientSession(connector=TCPConnector(limit=16, enable_cleanup_closed=True))
     async def close(self) -> None
     def auth_state(self) -> AuthState      # file state, overridden by mark_revoked/mark_incomplete

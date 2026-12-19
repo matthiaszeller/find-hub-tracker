@@ -3,7 +3,9 @@
 Compares two ways to build the gateway's Google layer: trimming upstream
 GoogleFindMyTools (Option 1) or vendoring the GoogleFindMy-HA fork (Option 2).
 Based on the local clones (upstream `leonboe1/GoogleFindMyTools` at `660be53`,
-2026-10-23; fork `BSkando/GoogleFindMy-HA` at `01ee818`, v1.11.0, 2026-12-16),
+2026-10-23; fork `BSkando/GoogleFindMy-HA` at `01ee818`, the `chore(release): 1.11.0`
+commit of 2026-12-16; the tag `1.11.0` itself is its parent `08bfee6`, which we vendor,
+and differs only in the version strings, e.g. `const.py` `INTEGRATION_VERSION = "1.15.50"`),
 their full git history, and upstream's GitHub issue and PR lists as of 2026-12-19.
 Paths below are relative to the fork's `custom_components/googlefindmy/` unless
 they say otherwise. "SLOC" means lines without comments and docstrings. Figures
