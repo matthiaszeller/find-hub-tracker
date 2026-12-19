@@ -9,6 +9,7 @@ from findhub_gateway.settings import GatewaySettings
 
 class Rig:
     def __init__(self, **overrides: float) -> None:
+        overrides.setdefault("push_startup_grace_s", 0)
         self.t = 1000.0
         self.channel: FakePushChannel | None = FakePushChannel()
         self.gave_up = 0
@@ -151,3 +152,28 @@ async def test_report_failure_wakes_run() -> None:
     assert not r.dog.is_ready()
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_startup_grace_defers_restart() -> None:
+    r = Rig(push_startup_grace_s=60)
+    assert r.channel
+    r.channel.healthy = False
+    r.channel.supervisor_running = False
+    await r.at(0)
+    await r.at(30)
+    assert r.channel.restarts == 0
+    assert r.dog.status() is HealthStatus.DEGRADED
+    await r.at(29)  # 59 s
+    assert r.channel.restarts == 0
+    await r.at(1)  # 60 s: grace over
+    assert r.channel.restarts == 1
+
+
+async def test_no_grace_after_healthy_seen() -> None:
+    r = Rig(push_startup_grace_s=60)
+    assert r.channel
+    await r.at(0)
+    r.channel.healthy = False
+    r.channel.supervisor_running = False
+    await r.at(1)
+    assert r.channel.restarts == 1

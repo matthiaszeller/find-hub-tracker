@@ -3,19 +3,16 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 
 from findhub_contract import AuthState, Device, LocateResult, LocationReport, ProblemCode
 
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
 from findhub_gateway.errors import GatewayError
+from findhub_gateway.push import utcnow
 
 log = logging.getLogger(__name__)
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 def _normalise(reports: list[LocationReport]) -> list[LocationReport]:

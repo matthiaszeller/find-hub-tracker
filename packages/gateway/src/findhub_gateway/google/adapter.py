@@ -23,11 +23,13 @@ class GoogleBackend:
         self._settings = settings
         self._session = GoogleSession(settings.secrets_path, fork_log_level=settings.fork_log_level)
         self._open = False
+        self._skipped_state: AuthState | None = None
 
     async def start(self) -> None:
         """Open the session if credentials are ``ok``; otherwise stay down (no hot reload)."""
         state = read_auth_state(self._settings.secrets_path)
         if state is not AuthState.OK:
+            self._skipped_state = state
             _LOGGER.warning(
                 "Google credentials are %s; calls fail with auth_required until the gateway "
                 "is restarted after findhub-auth",
@@ -44,7 +46,9 @@ class GoogleBackend:
             await self._session.close()
 
     def auth_state(self) -> AuthState:
-        """Current credential state."""
+        """Current credential state; frozen at the start-time state if start skipped opening."""
+        if self._skipped_state is not None:
+            return self._skipped_state
         return self._session.auth_state()
 
     def push_channel(self) -> PushChannel | None:

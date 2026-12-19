@@ -63,6 +63,8 @@ class PushWatchdog:
         self._wall = wall
         self._snapshot: PushSnapshot | None = None
         self._unhealthy_since: float | None = None
+        self._first_check_at: float | None = None
+        self._seen_healthy = False
         self._next_restart_at = 0.0
         self._backoff_s: float = RESTART_BACKOFF_START_S
         self._gave_up = False
@@ -98,7 +100,10 @@ class PushWatchdog:
         snap = channel.snapshot()
         self._snapshot = snap
         now = self._mono()
+        if self._first_check_at is None:
+            self._first_check_at = now
         if snap.healthy:
+            self._seen_healthy = True
             self._unhealthy_since = None
             self._backoff_s = RESTART_BACKOFF_START_S
             self._next_restart_at = 0.0
@@ -106,6 +111,8 @@ class PushWatchdog:
             return
         if self._unhealthy_since is None:
             self._unhealthy_since = now
+        if not self._seen_healthy and now - self._first_check_at < self._s.push_startup_grace_s:
+            return  # startup grace: the listener may still be coming up
         age = now - self._unhealthy_since
         if age >= self._s.push_nudge_after_s:
             channel.nudge()

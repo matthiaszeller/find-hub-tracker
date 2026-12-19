@@ -49,7 +49,7 @@ def create_app(
         backend,
         catalog,
         max_concurrent=settings.max_concurrent_locates,
-        push_ready=lambda: (ch := backend.push_channel()) is not None and ch.snapshot().healthy,
+        push_ready=watchdog.is_ready,
     )
 
     @asynccontextmanager

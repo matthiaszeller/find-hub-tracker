@@ -8,9 +8,11 @@ from findhub_contract import (
     ReportSource,
     ReportStatus,
 )
+from findhub_gateway.api import create_app
 from findhub_gateway.errors import GatewayError
 from findhub_gateway.fake import FakeGoogle
-from httpx import AsyncClient
+from findhub_gateway.settings import GatewaySettings
+from httpx import ASGITransport, AsyncClient
 
 
 async def test_locate_ok_default_body(client: AsyncClient, fake: FakeGoogle) -> None:
@@ -49,9 +51,14 @@ async def test_locate_unknown_device_404(client: AsyncClient) -> None:
     assert r.json()["code"] == "device_not_found"
 
 
-async def test_locate_push_down_503(client: AsyncClient, fake: FakeGoogle) -> None:
-    fake.channel.healthy = False
-    r = await client.post("/v1/devices/d1/locate")
+async def test_locate_push_down_503(settings: GatewaySettings, fake: FakeGoogle) -> None:
+    fake.channel.healthy = False  # the watchdog's first check (at startup) sees this
+    app = create_app(settings, fake)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app), base_url="http://gw") as c,
+    ):
+        r = await c.post("/v1/devices/d1/locate")
     assert r.status_code == 503
     assert r.json()["code"] == "push_unavailable"
 
