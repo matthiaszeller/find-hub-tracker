@@ -5,10 +5,35 @@ Authoritative for every phase. Read with [repo-layout.md](repo-layout.md),
 Fork paths are relative to the fork's `custom_components/googlefindmy/` at tag
 `1.11.0`; line numbers were read there. Target: **Python 3.15** everywhere.
 
+## How binding is this plan
+
+Each phase mixes three kinds of statement:
+
+- **Binding:** stop and report if wrong; never change silently. The phase's
+  **Interfaces** block (names, signatures, fields: other phases and packages build on
+  them), observable HTTP behaviour (routes, problem codes, status codes, health
+  semantics, the P7 error table), the `CLAUDE.md` invariants, the P5 copy rules, and
+  fork seam *names*. Line numbers are hints; symbol names are authoritative.
+- **Default:** the phase's **Decisions** and anything describing *how* (data
+  structures, private helpers, library options, wording, output layout). Follow them
+  unless there is a concrete reason not to: a bug, a deprecation, a simpler design that
+  meets the same "Done when". Every deviation goes in the report under **Deviations**
+  with its reason.
+- **Free:** everything the phase does not mention.
+
+Ideas beyond the phase (better designs, problems in later phases, plan errors) go in
+the report under **Suggestions** and are not implemented. The architect decides.
+
+**The plan stays current.** When the architect accepts a deviation or suggestion that a
+later phase reads, the architect edits this file in the same `phase N` commit, so the
+next implementer never works from a stale interface.
+
 ## Rules for every phase
 
 - One phase per fresh `implementer` (or `chore`) context. Read this file, the docs
   above and only the files the phase names. Do not read the fork whole.
+- Files: the phase's list plus their tests. Small supporting edits are fine when
+  reported: `pyproject.toml` deps, `conftest.py`, shared test helpers.
 - Done = the phase's "Done when" passes **and** `make check` is green. The
   architect commits once per phase after review (`phase N: <goal>`); implementers never commit.
 - Risk **high** = Opus reviews the full diff before the commit; **low** = Opus
