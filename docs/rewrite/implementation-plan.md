@@ -77,7 +77,8 @@ next implementer never works from a stale interface.
 
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
 
-**Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`); P9 (`873e4c8`); P2 (`6108ed7`). Next: wave 3 (P3, P4, P6, P10, P11 in parallel).
+**Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`); P9 (`873e4c8`); P2 (`6108ed7`); P6 (`3175c2c`); P10 (`d996629`); P11 (`5d53498`); P4 (`58922e2`);
+P3 (`6267c1c`). Next: wave 4 (P7, P8, P12 in parallel).
 
 ---
 
@@ -327,6 +328,9 @@ def compose_health(auth: AuthState, watchdog: PushWatchdog | None, version: str)
   before backoff 30 s doubling to `push_restart_backoff_max_s (600)`; a failing restart
   is logged and counts as an attempt;
   `>= push_exit_after_s (900)` -> log ERROR, call `on_give_up()` once.
+- Startup grace: until the first healthy snapshot, and for `push_startup_grace_s` after the
+  first check, no nudge or restart (the listener may still be starting after `backend.start()`).
+  The episode clock still starts at the first unhealthy check. Never applies again once healthy.
 - `on_give_up` (server.py): `os.kill(os.getpid(), signal.SIGTERM)`; uvicorn exits and
   compose `restart: unless-stopped` restarts the container. Reason: plain Docker never
   restarts a merely *unhealthy* container (the repo-layout claim is wrong; P14 fixes the doc).
@@ -483,7 +487,8 @@ class GoogleSession:
     def __init__(self, secrets_path: Path, *, fork_log_level: str = "WARNING") -> None   # settings.fork_log_level
     main: ModuleType; cache: Any; http: aiohttp.ClientSession     # valid after open()
     async def open(self) -> None   # load_fork(secrets_path, fork_log_level); _register_file_cache(""); _clear_stale_adm_token(cache);
-                                   # aiohttp.ClientSession(connector=TCPConnector(limit=16, enable_cleanup_closed=True))
+                                   # aiohttp.ClientSession(connector=TCPConnector(limit=16)); no enable_cleanup_closed
+                                   # (deprecated no-op on 3.12.7+, a DeprecationWarning here)
     async def close(self) -> None
     def auth_state(self) -> AuthState      # file state, overridden by mark_revoked/mark_incomplete
     def mark_revoked(self) -> None; def mark_incomplete(self) -> None   # sticky until restart
@@ -504,7 +509,8 @@ class GoogleBackend(Backend):
   `shared_key` -> `incomplete`; else `ok`. `fcm_credentials` is not required: the receiver
   registers and writes them itself (hence the read-write mount).
 - `start()`: if auth state is not `ok`, log once and do not open the session (health `down`,
-  every call -> `auth_required`). No hot reload: after `findhub-auth`, restart the gateway.
+  every call -> `auth_required`). No hot reload: after `findhub-auth`, restart the gateway;
+  until then `auth_state()` keeps returning the state found at start, not the file's.
 - Device mapping: `type = SpotDeviceType.Name(v).removeprefix("DEVICE_TYPE_").lower()`, `None`
   or unknown -> `"unknown"`; `paired_at` from `pair_date` epoch seconds; empty strings -> None;
   rows without `id` dropped; `name` falls back to `name_from_model`, then the id.
