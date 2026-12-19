@@ -77,7 +77,7 @@ next implementer never works from a stale interface.
 
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
 
-**Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`). Next: P2 and P9 (parallel).
+**Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`); P9 (`873e4c8`); P2 (`6108ed7`). Next: wave 3 (P3, P4, P6, P10, P11 in parallel).
 
 ---
 
