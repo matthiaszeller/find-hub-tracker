@@ -4,7 +4,7 @@ Tracks the location of Google Find Hub devices, keeps a history and sends
 notifications when something happens.
 
 **Status: the rewrite is functional** (gateway, tracker and CLI work end to end) on
-the `rewrite` branch. Container images and compose files come later. Design and plan:
+the `rewrite` branch, with container images and a compose file. Design and plan:
 [`docs/rewrite/`](docs/rewrite/).
 
 - `packages/gateway`: HTTP gateway to Google Find Hub (GPL-3.0; wraps
@@ -100,7 +100,17 @@ Gateway:
 | `GATEWAY_PORT` | `8080` | Bind port |
 | `SECRETS_PATH` | `/data/secrets/secrets.json` | Google credentials file |
 | `MAX_CONCURRENT_LOCATES` | `4` | Parallel locate requests |
+| `DEVICE_CACHE_TTL_S` | `300` | Seconds the device list is cached |
+| `DEVICES_TIMEOUT_S` | `60` | Timeout for fetching the device list |
+| `PUSH_CHECK_INTERVAL_S` | `15` | Push listener watchdog tick |
+| `PUSH_STARTUP_GRACE_S` | `60` | Grace period before the watchdog acts |
+| `PUSH_NUDGE_AFTER_S` | `60` | Push listener down this long: nudge it |
+| `PUSH_RESTART_AFTER_S` | `180` | Down this long: restart it |
+| `PUSH_RESTART_TIMEOUT_S` | `30` | Timeout for one listener restart |
+| `PUSH_RESTART_BACKOFF_MAX_S` | `600` | Maximum backoff between restarts |
+| `PUSH_EXIT_AFTER_S` | `900` | Down this long: exit so compose restarts the container |
 | `LOG_LEVEL` | `INFO` | Log level |
+| `FORK_LOG_LEVEL` | `WARNING` | Log level of the vendored Google code |
 
 Tracker:
 
@@ -113,6 +123,8 @@ Tracker:
 | `LOCATE_TIMEOUT_S` | `65` | Gateway-side timeout per locate |
 | `LOCATE_CONCURRENCY` | `2` | Devices located in parallel |
 | `MOVE_THRESHOLD_M` | `100` | Minimum distance for a "moved" notification |
+| `LOCATE_FAIL_THRESHOLD` | `3` | Consecutive failed locates before a locate-failing alert |
+| `GATEWAY_DOWN_AFTER_CYCLES` | `2` | Failed cycles before the gateway is reported down |
 | `RETENTION_DAYS` | `90` | Fixes older than this are pruned |
 | `HEALTHCHECKS_URL` | unset | Heartbeat URL pinged after each cycle |
 | `NOTIFIER` | `log` | Notification backend (`log` only so far) |
@@ -121,6 +133,32 @@ Tracker:
 Data lives under `data/` (git-ignored): `data/secrets/secrets.json` for credentials and
 `data/tracker/tracker.db` for the tracker history (default database path, relative to
 the working directory).
+
+## Docker deployment
+
+Two containers, `gateway` (no published ports) and `tracker`, from `compose.yaml`.
+The gateway reads `data/secrets/secrets.json`; the tracker writes
+`data/tracker/tracker.db`. Both containers run as UID 1000; build with
+`--build-arg UID=<id>` (or set it under `build.args`) if your user differs.
+
+```bash
+uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/secrets.json
+cp .env.example .env                  # set GATEWAY_TOKEN at least
+mkdir -p data/tracker                 # else Docker creates it as root
+docker compose up -d
+docker compose exec tracker findhub-tracker status
+docker compose logs -f
+```
+
+- **Dev mode, no Google account:** put `GATEWAY_BACKEND=fake` in `.env` (two demo devices);
+  `POLL_INTERVAL_S=20` shortens the cycle.
+- **Re-authentication** (Google revoked the login, `status` shows auth required): run the
+  `findhub-auth` command above on the host (add `--reauth`), then
+  `docker compose restart gateway`.
+- **CLI inside the container:** `docker compose exec tracker findhub-tracker history Keys`,
+  `... export --format csv`.
+- Images do not contain `data/`, `.env` or `auth.txt` (see `.dockerignore`), and the gateway
+  image is built without the browser-login extra.
 
 ## Development
 
@@ -154,3 +192,37 @@ TODO: capture crowd-sourced rows (`is_network_report: true`) and rows with a
 `semantic_name`. These only come back when a tag is away from your phone, for example left
 at a friend's place or at a named place. Until then, those shapes are tested only with
 hand-built rows.
+
+### Updating the vendored fork
+
+The Google protocol code in `packages/gateway/src/findhub_gateway/_vendor/` is copied
+unchanged from a pinned GoogleFindMy-HA tag. To move to a new one:
+
+1. `uv run python packages/gateway/scripts/sync_fork.py --ref <tag>` (add `--clone <dir>` for
+   an existing local clone, or `--url <repo>`), then
+   `uv run python packages/gateway/scripts/sync_fork.py --verify`.
+   A fork's release tag sits one commit before its release commit: check that the tag
+   really contains the changes you want.
+2. `make check`. Read the vendored `DeprecationWarning` report in the pytest output (shown,
+   not fatal); our own code must stay warning-free.
+3. Review the fork's `main.py` diff: the gateway's `google/bootstrap.py` and `google/session.py`
+   mirror how it wires the fork.
+4. Re-capture live fixtures into a new `fork-<tag>/` folder (previous section) and review
+   them by eye.
+5. Run the live smoke checklist below.
+
+### Manual live smoke test
+
+With real credentials, on the host (not in CI):
+
+- [ ] `uv run --package findhub-gateway --extra auth findhub-auth --out data/secrets/secrets.json --check`
+  reports the credentials as ok.
+- [ ] Start the gateway (or `docker compose up -d`); `GET /v1/health` reports auth `ok` and
+  push `connected: true`.
+- [ ] List devices: `GET /v1/devices` shows your tags with sane names.
+- [ ] Locate one tag: `POST /v1/devices/<id>/locate` returns coordinates, or a clear problem
+  code (`locate_timeout` is normal for a tag out of range).
+- [ ] `findhub-tracker status` shows the fix after one cycle.
+
+`capture_fixtures.py` (see "Capturing live fixtures") covers the first three steps and
+writes anonymized output, so it can serve as the smoke test.

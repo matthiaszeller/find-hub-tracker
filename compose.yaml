@@ -1,0 +1,36 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: packages/gateway/Dockerfile
+    volumes:
+      - ./data/secrets:/data/secrets # read-write: FCM may re-register
+    environment:
+      SECRETS_PATH: /data/secrets/secrets.json
+    env_file: .env # GATEWAY_TOKEN, GATEWAY_BACKEND, ...
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://localhost:8080/v1/health').status != 200)"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped # the watchdog exits the process; unhealthy alone restarts nothing
+    # no ports: reachable only from the tracker
+
+  tracker:
+    build:
+      context: .
+      dockerfile: packages/tracker/Dockerfile
+    depends_on:
+      gateway: { condition: service_started } # not healthy: a gateway down for auth
+      # must not stop the tracker from starting and alerting
+    volumes:
+      - ./data/tracker:/data
+    environment:
+      GATEWAY_URL: http://gateway:8080/v1
+      DATABASE_URL: sqlite:////data/tracker.db
+    env_file: .env # notifier settings, Healthchecks URL, tokens
+    restart: unless-stopped

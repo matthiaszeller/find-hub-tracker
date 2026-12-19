@@ -1,0 +1,30 @@
+# Secrets and runtime data: never in an image layer
+data/
+auth.txt
+secrets.json
+*.db
+.env
+.env.*
+!.env.example
+
+# VCS, IDE, tooling
+.git
+.github
+.idea
+.vscode
+.claude
+.venv
+__pycache__
+*.py[cod]
+.ruff_cache
+.mypy_cache
+.pytest_cache
+.coverage
+htmlcov
+dist
+build
+
+# Not needed at runtime
+docs
+**/tests
+packages/gateway/scripts
