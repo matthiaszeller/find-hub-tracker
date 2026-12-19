@@ -237,8 +237,11 @@ round trip pass unchanged.
 `google/error_map.py` only maps, without side effects (G-05, G-09). Each timeout is set once, by
 the layer that owns it; the adapter's device-list timeout that never fires goes; the
 fork-limit `locate_timeout` message reads the fork's own constant instead of a hard-coded "30 s"
-(G-07). G-11's small items. **Behaviour changes** the `locate_timeout` detail text when the fork's
-limit hits.
+(G-07). G-11's small items, including unregistering the fork's receiver provider in
+`FcmPushChannel.stop`. From the R03 review: a start cancelled by its timeout must not leave a
+half-built fork receiver running (the channel keeps a handle it can stop), and the watchdog must
+still escalate to `down` / give-up when a backend has no push channel after a failed start.
+**Behaviour changes** the `locate_timeout` detail text when the fork's limit hits.
 
 ### R13 — Gateway host login out of the CLI
 
