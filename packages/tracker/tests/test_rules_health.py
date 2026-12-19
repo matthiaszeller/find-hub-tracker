@@ -1,0 +1,146 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, PushHealth
+
+from findhub_tracker.domain import (
+    AuthRequired,
+    AuthRestored,
+    GatewayDown,
+    GatewayRecovered,
+    LocateFailing,
+    LocateRecovered,
+)
+from findhub_tracker.rules import HealthRules
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def make_health(status: HealthStatus = HealthStatus.OK, auth: AuthState = AuthState.OK) -> Health:
+    """Build a Health body."""
+    return Health(
+        status=status,
+        version="test",
+        auth=AuthHealth(state=auth),
+        push=PushHealth(connected=True),
+    )
+
+
+OK = make_health()
+DOWN = make_health(HealthStatus.DOWN)
+DEGRADED = make_health(HealthStatus.DEGRADED)
+NOAUTH = make_health(HealthStatus.DOWN, AuthState.REVOKED)
+
+
+def t(n: int):
+    return T0 + timedelta(minutes=n)
+
+
+@pytest.mark.parametrize("bad", [None, DOWN, DEGRADED])
+def test_gateway_down_after_two_cycles_once(bad) -> None:
+    r = HealthRules()
+    assert r.on_cycle_health(bad, t(0)) == []
+    assert not r.should_locate()
+    ev = r.on_cycle_health(bad, t(1))
+    assert len(ev) == 1 and isinstance(ev[0], GatewayDown)
+    for i in range(2, 12):
+        assert r.on_cycle_health(bad, t(i)) == []
+    rec = r.on_cycle_health(OK, t(20))
+    assert rec == [GatewayRecovered(at=t(20), down_since=t(0))]
+    assert r.should_locate()
+    assert r.on_cycle_health(OK, t(21)) == []
+
+
+def test_single_blip_no_alert() -> None:
+    r = HealthRules()
+    assert r.on_cycle_health(None, t(0)) == []
+    assert r.on_cycle_health(OK, t(1)) == []
+    assert r.on_cycle_health(None, t(2)) == []  # counter was reset
+    assert r.on_cycle_health(OK, t(3)) == []
+
+
+def test_custom_down_threshold() -> None:
+    r = HealthRules(gateway_down_after_cycles=3)
+    assert r.on_cycle_health(None, t(0)) == []
+    assert r.on_cycle_health(None, t(1)) == []
+    assert isinstance(r.on_cycle_health(None, t(2))[0], GatewayDown)
+
+
+def test_auth_edge_and_no_gateway_down() -> None:
+    r = HealthRules()
+    first = r.on_cycle_health(NOAUTH, t(0))
+    assert first == [AuthRequired(at=t(0), state="revoked")]
+    assert not r.should_locate()
+    for i in range(1, 11):
+        assert r.on_cycle_health(NOAUTH, t(i)) == []  # no duplicates, never GatewayDown
+    assert r.on_cycle_health(OK, t(11)) == [AuthRestored(at=t(11))]
+    assert r.should_locate()
+
+
+def test_auth_restored_but_still_degraded() -> None:
+    r = HealthRules()
+    r.on_cycle_health(NOAUTH, t(0))
+    ev = r.on_cycle_health(DEGRADED, t(1))
+    assert ev == [AuthRestored(at=t(1))]
+    assert not r.should_locate()
+
+
+def test_should_locate_initially_true() -> None:
+    assert HealthRules().should_locate()
+
+
+@pytest.mark.parametrize(
+    "code", ["locate_timeout", "upstream_error", "internal_error", "unreachable"]
+)
+def test_locate_failing_after_threshold_no_duplicates(code: str) -> None:
+    r = HealthRules()
+    events = []
+    for i in range(10):
+        events += r.on_locate_error("d1", "Phone", code, t(i))
+    expected = LocateFailing(at=t(2), device_id="d1", device_name="Phone", code=code, consecutive=3)
+    assert events == [expected]
+    assert r.on_locate_ok("d1", "Phone", t(20)) == [
+        LocateRecovered(at=t(20), device_id="d1", device_name="Phone")
+    ]
+    assert r.on_locate_ok("d1", "Phone", t(21)) == []
+
+
+def test_success_resets_count() -> None:
+    r = HealthRules()
+    r.on_locate_error("d1", "P", "locate_timeout", t(0))
+    r.on_locate_error("d1", "P", "locate_timeout", t(1))
+    assert r.on_locate_ok("d1", "P", t(2)) == []  # not failing yet: no recovery event
+    assert r.on_locate_error("d1", "P", "locate_timeout", t(3)) == []
+    assert r.on_locate_error("d1", "P", "locate_timeout", t(4)) == []
+    assert len(r.on_locate_error("d1", "P", "locate_timeout", t(5))) == 1
+
+
+def test_mixed_counted_codes_accumulate() -> None:
+    r = HealthRules(locate_fail_threshold=2)
+    assert r.on_locate_error("d1", "P", "locate_timeout", t(0)) == []
+    ev = r.on_locate_error("d1", "P", "upstream_error", t(1))
+    assert isinstance(ev[0], LocateFailing) and ev[0].code == "upstream_error"
+
+
+def test_decrypt_failed_immediate_once() -> None:
+    r = HealthRules()
+    ev = r.on_locate_error("d1", "P", "decrypt_failed", t(0))
+    assert len(ev) == 1 and isinstance(ev[0], LocateFailing) and ev[0].consecutive == 1
+    for i in range(1, 10):
+        assert r.on_locate_error("d1", "P", "decrypt_failed", t(i)) == []
+    assert r.on_locate_error("d1", "P", "locate_timeout", t(11)) == []  # already failing
+
+
+@pytest.mark.parametrize("code", ["push_unavailable", "auth_required", "device_not_found"])
+def test_non_counting_codes(code: str) -> None:
+    r = HealthRules()
+    for i in range(10):
+        assert r.on_locate_error("d1", "P", code, t(i)) == []
+    assert r.on_locate_ok("d1", "P", t(11)) == []
+
+
+def test_devices_are_independent() -> None:
+    r = HealthRules(locate_fail_threshold=2)
+    r.on_locate_error("a", "A", "locate_timeout", t(0))
+    assert r.on_locate_error("b", "B", "locate_timeout", t(1)) == []
+    assert len(r.on_locate_error("a", "A", "locate_timeout", t(2))) == 1
