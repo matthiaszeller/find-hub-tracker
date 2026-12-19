@@ -1,7 +1,7 @@
 # Rewrite — implementation plan
 
 Authoritative for every phase. Read with [repo-layout.md](repo-layout.md),
-[gateway-api.md](gateway-api.md) and [orchestration.md](orchestration.md).
+[gateway-api.md](gateway-api.md) and [orchestration.md](../orchestration.md).
 Fork paths are relative to the fork's `custom_components/googlefindmy/` at tag
 `1.11.0`; line numbers were read there. Target: **Python 3.15** everywhere.
 

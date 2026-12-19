@@ -1,17 +1,23 @@
-# find-hub-tracker (rewrite)
+# find-hub-tracker
 
 Two services in one uv workspace: a **gateway** (the only thing that talks to
 Google Find Hub) and a **tracker** (polling, history, notifications), joined by
 a small **contract** package. Design docs, authoritative:
 
-- `docs/rewrite/repo-layout.md`: packages, modules, compose, host auth
+- `docs/code-style.md`: the rubric every change and review is judged against
+- `docs/refactor/workflow.md`: refactor v2 (current work); its plan is `docs/refactor/plan.md`
+- `docs/orchestration.md`: who does what (agents, models), branches and tags
 - `docs/rewrite/gateway-api.md`: the HTTP contract
-- `docs/rewrite/implementation-plan.md`: phases; work on one phase at a time
+- `docs/rewrite/repo-layout.md`: packages, modules, compose, host auth
 - `docs/rewrite/gateway-porting-options.md`: why the Google code is vendored as it is
-- `docs/rewrite/orchestration.md`: who does what (agents, models)
+- `docs/rewrite/implementation-plan.md`: rewrite v1 phases (done; history)
 
-Read the docs, not the old code. The pre-rewrite code is on `main` if ever
-needed (`git show main:src/find_hub_tracker/<file>`).
+Read the docs, not the old code. The pre-rewrite code is at tag `legacy` if ever
+needed (`git show legacy:src/find_hub_tracker/<file>`).
+
+Branches: `main` (reviewed; owner only), `dev` (integration; architect only),
+`refactor/rNN-<slug>` (one phase; its agent commits there). Subagents never commit
+to `main` or `dev` and never push.
 
 ## Commands
 
