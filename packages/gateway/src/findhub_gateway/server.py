@@ -1,6 +1,8 @@
 """Process entry point."""
 
 import logging
+import os
+import signal
 
 import uvicorn
 
@@ -17,6 +19,11 @@ def build_backend(settings: GatewaySettings) -> Backend:
     raise NotImplementedError("the google backend arrives in P7")
 
 
+def give_up() -> None:
+    """Exit via SIGTERM so compose restarts the container (unhealthy alone never does)."""
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
 def main() -> None:
     """Configure logging and serve."""
     settings = GatewaySettings()
@@ -24,5 +31,5 @@ def main() -> None:
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    app = create_app(settings, build_backend(settings))
+    app = create_app(settings, build_backend(settings), on_give_up=give_up)
     uvicorn.run(app, host=settings.gateway_host, port=settings.gateway_port, log_config=None)

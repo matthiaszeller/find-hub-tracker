@@ -3,28 +3,27 @@
 import asyncio
 import logging
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from findhub_contract import (
-    AuthHealth,
     AuthState,
     DeviceList,
     Health,
     HealthStatus,
     ProblemCode,
-    PushHealth,
 )
 
 import findhub_gateway
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
 from findhub_gateway.errors import GatewayError, problem_response
+from findhub_gateway.health import compose_health
+from findhub_gateway.push import PushWatchdog
 from findhub_gateway.settings import GatewaySettings
 
 log = logging.getLogger(__name__)
@@ -32,29 +31,14 @@ log = logging.getLogger(__name__)
 STOP_TIMEOUT_S = 10
 
 
-def _compose_health(backend: Backend) -> Health:
-    auth = backend.auth_state()
-    channel = backend.push_channel()
-    push = PushHealth(connected=False)
-    if channel is not None:
-        snap = channel.snapshot()
-        last = (
-            datetime.now(UTC) - timedelta(seconds=snap.seconds_since_activity)
-            if snap.seconds_since_activity is not None
-            else None
-        )
-        push = PushHealth(connected=snap.healthy, last_message_at=last)
-    status = HealthStatus.OK if auth is AuthState.OK else HealthStatus.DOWN
-    return Health(
-        status=status,
-        version=findhub_gateway.__version__,
-        auth=AuthHealth(state=auth),
-        push=push,
-    )
-
-
-def create_app(settings: GatewaySettings, backend: Backend) -> FastAPI:
-    """Build the gateway app around ``backend``."""
+def create_app(
+    settings: GatewaySettings,
+    backend: Backend,
+    *,
+    on_give_up: Callable[[], None] = lambda: None,
+) -> FastAPI:
+    """Build the gateway app around ``backend``; ``on_give_up`` fires if push never recovers."""
+    watchdog = PushWatchdog(backend.push_channel, settings, on_give_up=on_give_up)
     catalog = DeviceCatalog(
         backend, ttl_s=settings.device_cache_ttl_s, timeout_s=settings.devices_timeout_s
     )
@@ -62,9 +46,13 @@ def create_app(settings: GatewaySettings, backend: Backend) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await backend.start()
+        await watchdog.check_once()
+        watchdog_task = asyncio.create_task(watchdog.run(), name="push-watchdog")
         try:
             yield
         finally:
+            watchdog_task.cancel()
+            await asyncio.gather(watchdog_task, return_exceptions=True)
             try:
                 async with asyncio.timeout(STOP_TIMEOUT_S):
                     await backend.stop()
@@ -105,7 +93,7 @@ def create_app(settings: GatewaySettings, backend: Backend) -> FastAPI:
 
     @public.get("/health", response_model=Health)
     async def health() -> Response:
-        body = _compose_health(backend)
+        body = compose_health(backend.auth_state(), watchdog, findhub_gateway.__version__)
         return JSONResponse(
             body.model_dump(mode="json"),
             status_code=200 if body.status is HealthStatus.OK else 503,
