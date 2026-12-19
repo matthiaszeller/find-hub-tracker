@@ -11,7 +11,7 @@ from findhub_tracker.domain import (
     LocateFailing,
     LocateRecovered,
 )
-from findhub_tracker.rules import HealthRules
+from findhub_tracker.rules import HealthRules, locatable
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -144,3 +144,30 @@ def test_devices_are_independent() -> None:
     r.on_locate_error("a", "A", "locate_timeout", t(0))
     assert r.on_locate_error("b", "B", "locate_timeout", t(1)) == []
     assert len(r.on_locate_error("a", "A", "locate_timeout", t(2))) == 1
+
+
+def test_devices_error_counts_towards_gateway_down_then_recovers() -> None:
+    r = HealthRules()
+    ok = make_health()
+    assert r.on_cycle_health(ok, t(0), devices_error="upstream_error") == []
+    assert not r.should_locate()
+    events = r.on_cycle_health(ok, t(1), devices_error="upstream_error")
+    assert [type(e) for e in events] == [GatewayDown]
+    assert r.on_cycle_health(ok, t(2), devices_error="upstream_error") == []
+    events = r.on_cycle_health(ok, t(3))
+    assert [type(e) for e in events] == [GatewayRecovered]
+    assert r.should_locate()
+
+
+def test_devices_error_while_auth_restored_still_emits_auth_restored() -> None:
+    r = HealthRules()
+    r.on_cycle_health(make_health(auth=AuthState.MISSING), t(0))
+    events = r.on_cycle_health(make_health(), t(1), devices_error="upstream_error")
+    assert [type(e) for e in events] == [AuthRestored]
+
+
+def test_locatable() -> None:
+    assert locatable(make_health())
+    assert not locatable(None)
+    assert not locatable(make_health(HealthStatus.DEGRADED))
+    assert not locatable(make_health(auth=AuthState.REVOKED))

@@ -73,6 +73,15 @@ def movement(
     )
 
 
+def locatable(health: Health | None) -> bool:
+    """Whether a health answer allows locating: present, auth ok, gateway not down/degraded."""
+    return (
+        health is not None
+        and health.auth.state is AuthState.OK
+        and health.status not in (HealthStatus.DOWN, HealthStatus.DEGRADED)
+    )
+
+
 class HealthRules:
     """In-memory state machine turning gateway health and locate results into events.
 
@@ -98,12 +107,16 @@ class HealthRules:
         self._errors: dict[str, int] = {}
         self._failing: set[str] = set()
 
-    def on_cycle_health(self, health: Health | None, at: datetime) -> list[DomainEvent]:
+    def on_cycle_health(
+        self, health: Health | None, at: datetime, *, devices_error: str | None = None
+    ) -> list[DomainEvent]:
         """Feed one cycle's health result.
 
         Args:
             health: The gateway health, or ``None`` if the gateway was unreachable.
             at: Cycle time.
+            devices_error: Problem code if listing devices failed this cycle; counts as an
+                unhealthy cycle when the health itself was fine.
 
         Returns:
             Events raised by this cycle (edges only).
@@ -125,8 +138,11 @@ class HealthRules:
             self._auth_required = False
             events.append(AuthRestored(at=at))
 
-        if health.status in (HealthStatus.DOWN, HealthStatus.DEGRADED):
+        if not locatable(health):
             self._unhealthy(at, f"gateway {health.status.value}", events)
+            return events
+        if devices_error is not None:
+            self._unhealthy(at, f"device list failed ({devices_error})", events)
             return events
 
         self._unhealthy_now = False
