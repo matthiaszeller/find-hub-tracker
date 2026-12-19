@@ -30,3 +30,26 @@ def test_decoder_device_list(fork: Any, name: str) -> None:
 
 def test_spot_device_type(fork: Any) -> None:
     assert hasattr(fork_module("ProtoDecoders.DeviceUpdate_pb2"), "SpotDeviceType")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_RunOptions",
+        "_RUN_OPTIONS",
+        "_ensure_authenticated",
+        "_clear_stale_tokens_for_reauth",
+        "_ensure_aas_token",
+        "_deferred_writes",
+        "_ensure_vault_keys",
+        "_setup_fcm_receiver",
+        "_await_push_credentials",
+        "_configure_cli_logging",
+    ],
+)
+def test_main_auth_cli_seams(fork: Any, name: str) -> None:
+    assert hasattr(fork, name)
+
+
+def test_cli_process_env_name(fork: Any) -> None:
+    assert hasattr(fork_module("KeyBackup.shared_key_retrieval"), "_ENV_CLI_PROCESS")
