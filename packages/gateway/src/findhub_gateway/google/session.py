@@ -57,7 +57,6 @@ class GoogleSession:
     def __init__(self, secrets_path: Path, *, fork_log_level: str = FORK_LOG_LEVEL) -> None:
         self._secrets_path = secrets_path
         self._fork_log_level = fork_log_level
-        self._override: AuthState | None = None
         self._opened = False
 
     async def open(self) -> None:
@@ -85,17 +84,3 @@ class GoogleSession:
             await self.cache.close()
         except Exception:
             _LOGGER.warning("closing the token cache failed", exc_info=True)
-
-    def auth_state(self) -> AuthState:
-        """The file state, unless overridden by ``mark_revoked`` or ``mark_incomplete``."""
-        if self._override is not None:
-            return self._override
-        return read_auth_state(self._secrets_path)
-
-    def mark_revoked(self) -> None:
-        """Report ``revoked`` until restart."""
-        self._override = AuthState.REVOKED
-
-    def mark_incomplete(self) -> None:
-        """Report ``incomplete`` until restart."""
-        self._override = AuthState.INCOMPLETE

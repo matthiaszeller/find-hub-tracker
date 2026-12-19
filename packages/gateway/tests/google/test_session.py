@@ -45,18 +45,13 @@ def test_read_auth_state_no_file(tmp_path: Path) -> None:
     assert read_auth_state(tmp_path / "absent.json") is AuthState.MISSING
 
 
-async def test_open_close_and_overrides(tmp_path: Path) -> None:
+async def test_open_and_close(tmp_path: Path) -> None:
     path = _write(tmp_path, {"aas_token": "a", "shared_key": "k", "username": "u@example.com"})
     session = GoogleSession(path)
     await session.open()
     try:
         assert not session.http.closed
-        assert session.auth_state() is AuthState.OK
         assert await session.cache.get("aas_token") == "a"
-        session.mark_incomplete()
-        assert session.auth_state() is AuthState.INCOMPLETE
-        session.mark_revoked()
-        assert session.auth_state() is AuthState.REVOKED
     finally:
         await session.close()
     assert session.http.closed

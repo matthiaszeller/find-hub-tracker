@@ -6,11 +6,10 @@ from collections.abc import Callable
 from importlib import import_module
 
 import aiohttp
-from findhub_contract import ProblemCode
+from findhub_contract import AuthState, ProblemCode
 
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
 from findhub_gateway.google.bootstrap import fork_module
-from findhub_gateway.google.session import GoogleSession
 
 _LOGGER = logging.getLogger(__name__)
 _PUSH_STAGES = frozenset({"no_fcm_token", "fcm_registration_failed"})
@@ -25,12 +24,15 @@ def _attrs(module: str, *names: str) -> tuple[type[BaseException], ...]:
 
 
 def map_exception(
-    exc: BaseException, session: GoogleSession, on_push_failure: Callable[[], None]
+    exc: BaseException,
+    on_auth_lost: Callable[[AuthState], None],
+    on_push_failure: Callable[[], None],
 ) -> GatewayError:
     """Translate an exception raised by the fork into a ``GatewayError``.
 
     First match wins. ``asyncio.CancelledError`` is re-raised. Side effects: push problems
-    call ``on_push_failure``; credential problems mark the session revoked or incomplete.
+    call ``on_push_failure``; credential problems call ``on_auth_lost`` with the new state
+    (``revoked`` or ``incomplete``).
     Fork exception classes are resolved by attribute lookup, so the fork must be loaded.
     """
     if isinstance(exc, asyncio.CancelledError):
@@ -55,11 +57,13 @@ def map_exception(
         import_module("homeassistant.exceptions").ConfigEntryAuthFailed,
     )
     if isinstance(exc, auth_failed):
-        session.mark_revoked()
-        return GatewayError(ProblemCode.AUTH_REQUIRED, "Google rejected the credentials")
+        on_auth_lost(AuthState.REVOKED)
+        detail = f"Google rejected the credentials. {AUTH_REQUIRED_DETAIL}"
+        return GatewayError(ProblemCode.AUTH_REQUIRED, detail)
     if isinstance(exc, _attrs(_DECRYPT, "SharedKeyMissingError")):
-        session.mark_incomplete()
-        return GatewayError(ProblemCode.AUTH_REQUIRED, "the shared key is missing")
+        on_auth_lost(AuthState.INCOMPLETE)
+        detail = f"the shared key is missing. {AUTH_REQUIRED_DETAIL}"
+        return GatewayError(ProblemCode.AUTH_REQUIRED, detail)
     if isinstance(exc, _attrs(_DECRYPT, "DecryptionError")):
         return GatewayError(ProblemCode.DECRYPT_FAILED, type(exc).__name__)
 

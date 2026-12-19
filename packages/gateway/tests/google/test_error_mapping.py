@@ -10,11 +10,10 @@ import aiohttp
 import pytest
 from findhub_contract import AuthState, ProblemCode
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
-from findhub_gateway.google.session import GoogleSession
 from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
 
@@ -229,24 +228,25 @@ def test_error_table(
     push_failure: bool,
     state: AuthState | None,
 ) -> None:
-    path = tmp_path / "secrets.json"
-    path.write_text('{"aas_token": "a", "shared_key": "k"}')
-    session = GoogleSession(path)
     failures: list[None] = []
-    err = map_exception(build(), session, lambda: failures.append(None))
+    lost: list[AuthState] = []
+    err = map_exception(build(), lost.append, lambda: failures.append(None))
     assert err.code is code
+    if code is ProblemCode.AUTH_REQUIRED:
+        assert err.detail is not None
+        assert err.detail.endswith(AUTH_REQUIRED_DETAIL)
     assert bool(failures) is push_failure
-    assert session.auth_state() is (state or AuthState.OK)
+    assert lost == ([state] if state else [])
 
 
 def test_cancelled_error_is_reraised(tmp_path: Path, fork: Any) -> None:
     with pytest.raises(asyncio.CancelledError):
-        map_exception(asyncio.CancelledError(), GoogleSession(tmp_path / "s.json"), lambda: None)
+        map_exception(asyncio.CancelledError(), lambda _: None, lambda: None)
 
 
 def test_gateway_error_passes_through(tmp_path: Path, fork: Any) -> None:
     original = GatewayError(ProblemCode.DEVICE_NOT_FOUND)
-    assert map_exception(original, GoogleSession(tmp_path / "s.json"), lambda: None) is original
+    assert map_exception(original, lambda _: None, lambda: None) is original
 
 
 async def test_api_flow_revoked_flips_health_and_push_failure_reaches_watchdog(

@@ -7,7 +7,7 @@ from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
@@ -25,19 +25,22 @@ class GoogleBackend:
     def __init__(self, settings: GatewaySettings) -> None:
         self._settings = settings
         self._session = GoogleSession(settings.secrets_path, fork_log_level=settings.fork_log_level)
-        self._skipped_state: AuthState | None = None
+        self._auth = AuthState.MISSING
         self._channel: FcmPushChannel | None = None
         self._on_push_failure: Callable[[], None] = _no_hook
 
     async def start(self) -> None:
-        """Bring up session and push channel if credentials are ``ok`` (no hot reload).
+        """Read the credential state once, then bring up session and push channel if it is ``ok``.
+
+        The state is held here until restart (no hot reload); a revoked or incomplete login
+        seen later replaces it.
 
         A failure is logged and leaves the channel unstarted: it reports unhealthy and the
         push watchdog's restart retries, ending in its give-up path. It never propagates.
         """
         state = read_auth_state(self._settings.secrets_path)
+        self._auth = state
         if state is not AuthState.OK:
-            self._skipped_state = state
             _LOGGER.warning(
                 "Google credentials are %s; calls fail with auth_required until the gateway "
                 "is restarted after findhub-auth",
@@ -63,10 +66,11 @@ class GoogleBackend:
         self._on_push_failure = hook
 
     def auth_state(self) -> AuthState:
-        """Current credential state; frozen at the start-time state if start skipped opening."""
-        if self._skipped_state is not None:
-            return self._skipped_state
-        return self._session.auth_state()
+        """Credential state: read at ``start``, lowered when Google rejects the login."""
+        return self._auth
+
+    def _mark_auth(self, state: AuthState) -> None:
+        self._auth = state
 
     def push_channel(self) -> PushChannel | None:
         """The FCM channel while started and auth is ok, else ``None``."""
@@ -75,14 +79,14 @@ class GoogleBackend:
     async def list_devices(self) -> list[Device]:
         """List devices from Google; every failure maps to a ``GatewayError``."""
         if self.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED)
+            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         if not self._session.is_open:
             raise GatewayError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
         try:
             async with asyncio.timeout(self._settings.devices_timeout_s):
                 return await fetch_devices(self._session.http, self._session.cache)
         except Exception as exc:
-            raise map_exception(exc, self._session, self._on_push_failure) from exc
+            raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
 
     async def locate(self, device_id: str, name: str) -> list[LocationReport]:
         """Call the fork once and map the result; the caller applies the deadline.
@@ -92,7 +96,7 @@ class GoogleBackend:
         """
         channel = self._channel
         if channel is None or self.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED)
+            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         try:
             proxy = channel.proxy
             proxy.begin(device_id)
@@ -108,7 +112,7 @@ class GoogleBackend:
             self._on_push_failure()
             raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started") from exc
         except Exception as exc:
-            raise map_exception(exc, self._session, self._on_push_failure) from exc
+            raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
         if not rows:
             if proxy.push_seen(device_id):
                 return []

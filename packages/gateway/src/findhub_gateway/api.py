@@ -23,7 +23,7 @@ from findhub_contract import (
 import findhub_gateway
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import GatewayError, problem_response
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError, problem_response
 from findhub_gateway.health import compose_health
 from findhub_gateway.locate import LocateService
 from findhub_gateway.push import PushWatchdog
@@ -117,7 +117,7 @@ def create_app(
     @private.get("/devices", response_model=DeviceList)
     async def devices(refresh: bool = False) -> DeviceList:
         if backend.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, "Run findhub-auth on the host")
+            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         return DeviceList(devices=await catalog.list(refresh=refresh))
 
     @private.post("/devices/{device_id}/locate", response_model=LocateResult)

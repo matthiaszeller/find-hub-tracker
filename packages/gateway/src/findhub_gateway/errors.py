@@ -5,6 +5,8 @@ from findhub_contract import PROBLEM_STATUS, PROBLEM_TYPE_BASE, Problem, Problem
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 
+AUTH_REQUIRED_DETAIL = "Run findhub-auth on the host, then restart the gateway"
+
 _DEFAULT_TITLES: dict[ProblemCode, str] = {
     ProblemCode.UNAUTHORIZED: "Missing or invalid bearer token",
     ProblemCode.DEVICE_NOT_FOUND: "Unknown device",

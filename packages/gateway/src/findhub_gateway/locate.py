@@ -16,7 +16,7 @@ from findhub_contract import (
 
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
 from findhub_gateway.push import utcnow
 
 log = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ class LocateService:
     async def locate(self, device_id: str, timeout_s: int) -> LocateResult:
         requested_at = self._now()
         if self._backend.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, "Run findhub-auth on the host")
+            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         device = await self._catalog.get(device_id)
         if not self._push_ready():
             raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")

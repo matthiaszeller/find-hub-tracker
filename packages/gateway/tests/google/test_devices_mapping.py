@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -181,3 +182,22 @@ async def test_without_credentials_everything_is_auth_required(tmp_path: Path) -
         await backend.list_devices()
     assert err.value.code is ProblemCode.AUTH_REQUIRED
     await backend.stop()
+
+
+async def test_revoked_login_stays_revoked(secrets: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
+
+    async def revoked(**kwargs: Any) -> str:
+        raise import_module("homeassistant.exceptions").ConfigEntryAuthFailed("revoked")
+
+    monkeypatch.setattr(nbe, "async_request_device_list", revoked)
+    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    await backend.start()
+    try:
+        with pytest.raises(GatewayError) as err:
+            await backend.list_devices()
+        assert err.value.code is ProblemCode.AUTH_REQUIRED
+        assert backend.auth_state() is AuthState.REVOKED
+        assert backend.push_channel() is None
+    finally:
+        await backend.stop()
