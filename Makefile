@@ -18,3 +18,7 @@ test:
 	uv run pytest
 
 check: lint types test
+
+.PHONY: stats
+stats:
+	uv run python scripts/arch_stats.py
