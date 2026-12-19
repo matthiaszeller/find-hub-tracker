@@ -1,5 +1,6 @@
 """Device mapping and ``GoogleBackend.list_devices`` over a built protobuf."""
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from findhub_contract import AuthState, ProblemCode
 from findhub_gateway.errors import GatewayError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
-from findhub_gateway.google.mapping import device_from_row
+from findhub_gateway.google.mapping import device_from_row, type_name
 from findhub_gateway.settings import GatewaySettings
 
 
@@ -123,6 +124,53 @@ async def test_list_devices_failure_maps_to_upstream_error(
     finally:
         await backend.stop()
     assert err.value.code is ProblemCode.UPSTREAM_ERROR
+
+
+async def test_list_devices_timeout_is_upstream_error(
+    secrets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
+
+    async def hang(**kwargs: Any) -> str:
+        await asyncio.sleep(30)
+        return ""
+
+    monkeypatch.setattr(nbe, "async_request_device_list", hang)
+    backend = GoogleBackend(GatewaySettings(secrets_path=secrets, devices_timeout_s=0.05))
+    await backend.start()
+    try:
+        with pytest.raises(GatewayError) as err:
+            await backend.list_devices()
+    finally:
+        await backend.stop()
+    assert err.value.code is ProblemCode.UPSTREAM_ERROR
+
+
+async def test_list_devices_unknown_exception_is_internal_error(
+    secrets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
+
+    async def boom(**kwargs: Any) -> str:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(nbe, "async_request_device_list", boom)
+    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    await backend.start()
+    try:
+        with pytest.raises(GatewayError) as err:
+            await backend.list_devices()
+    finally:
+        await backend.stop()
+    assert err.value.code is ProblemCode.INTERNAL_ERROR
+
+
+def test_type_name() -> None:
+    pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
+    assert type_name(pb2, pb2.DEVICE_TYPE_BAG) == "DEVICE_TYPE_BAG"
+    assert type_name(pb2, 99_999) is None
+    assert type_name(pb2, True) is None
+    assert type_name(pb2, None) is None
 
 
 async def test_without_credentials_everything_is_auth_required(tmp_path: Path) -> None:

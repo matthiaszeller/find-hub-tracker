@@ -180,3 +180,15 @@ async def test_locate_without_credentials(tmp_path: Path) -> None:
     with pytest.raises(GatewayError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.AUTH_REQUIRED
+
+
+async def test_locate_before_channel_start_is_auth_required(
+    tmp_path: Path, fork: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "secrets.json"
+    path.write_text('{"aas_token": "a", "shared_key": "k"}')
+    backend = GoogleBackend(GatewaySettings(secrets_path=path))
+    assert backend.push_channel() is None
+    with pytest.raises(GatewayError) as err:
+        await backend.locate("d1", "Keys")
+    assert err.value.code is ProblemCode.AUTH_REQUIRED

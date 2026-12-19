@@ -39,6 +39,16 @@ def _epoch(value: object) -> datetime | None:
         return None
 
 
+def type_name(pb2: Any, value: object) -> str | None:
+    """``SpotDeviceType`` name for a row's ``device_type`` number, or ``None`` if unknown."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        return None
+    try:
+        return str(pb2.SpotDeviceType.Name(value))
+    except ValueError:
+        return None
+
+
 def device_from_row(row: Mapping[str, Any], type_name: str | None) -> Device | None:
     """Map a fork device row to a ``Device``.
 

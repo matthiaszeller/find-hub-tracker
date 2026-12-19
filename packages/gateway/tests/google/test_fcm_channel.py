@@ -1,10 +1,12 @@
 """``ReceiverProxy`` and ``FcmPushChannel`` against a fake receiver."""
 
+import asyncio
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
+from findhub_gateway.google import fcm
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.fcm import FcmPushChannel, ReceiverProxy
 from findhub_gateway.google.session import GoogleSession
@@ -84,3 +86,15 @@ async def test_stop_swallows_receiver_errors(
     monkeypatch.setattr(fake_receiver, "async_stop", boom)
     await channel.start()
     await channel.stop()
+
+
+async def test_stop_is_bounded(
+    channel: FcmPushChannel, fake_receiver: FakeReceiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang(timeout: float = 5.0) -> None:  # noqa: ASYNC109
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(fake_receiver, "async_stop", hang)
+    monkeypatch.setattr(fcm, "_STOP_TIMEOUT_S", 0.05)
+    await channel.start()
+    await asyncio.wait_for(channel.stop(), 5)

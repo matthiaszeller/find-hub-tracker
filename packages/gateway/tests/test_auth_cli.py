@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from findhub_gateway import auth_cli
+from findhub_gateway.google import adapter
 
 ENV = "GOOGLEFINDMY_CLI_PROCESS"
 
@@ -140,6 +141,7 @@ def h(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
     harness = Harness(tmp_path / "secrets.json")
     monkeypatch.setattr(auth_cli, "load_fork", harness.load)
     monkeypatch.setattr(auth_cli, "fork_module", harness.fork_module)
+    monkeypatch.setattr(adapter, "fork_module", harness.fork_module)
     monkeypatch.delenv(ENV, raising=False)
     return harness
 

@@ -18,8 +18,8 @@ from typing import Any, Final
 import aiohttp
 from findhub_contract import AuthState
 
+from findhub_gateway.google.adapter import fetch_devices
 from findhub_gateway.google.bootstrap import fork_module, load_fork
-from findhub_gateway.google.mapping import device_from_row
 from findhub_gateway.google.session import read_auth_state
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,30 +56,6 @@ def _exit_code(state: AuthState) -> int:
     return EXIT_OK if state is AuthState.OK else EXIT_INCOMPLETE
 
 
-def _type_name(pb2: Any, value: object) -> str | None:
-    if not isinstance(value, int) or isinstance(value, bool):
-        return None
-    try:
-        return str(pb2.SpotDeviceType.Name(value))
-    except ValueError:
-        return None
-
-
-async def _list_devices(session: aiohttp.ClientSession, cache: Any) -> list[str]:
-    """Names of the account's devices, mapped by the gateway's own row mapping."""
-    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
-    decoder = fork_module("ProtoDecoders.decoder")
-    pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
-    hex_payload = await nbe.async_request_device_list(session=session, cache=cache, namespace="")
-    rows = decoder.get_devices_with_location(decoder.parse_device_list_protobuf(hex_payload))
-    names: list[str] = []
-    for row in rows:
-        device = device_from_row(row, _type_name(pb2, row.get("device_type")))
-        if device is not None:
-            names.append(device.name)
-    return names
-
-
 async def _bootstrap(fork: Any, cache: Any) -> None:
     """Sign-in 2 of 2: AAS token, vault keys and push credentials, then list the devices."""
     async with aiohttp.ClientSession(
@@ -93,10 +69,10 @@ async def _bootstrap(fork: Any, cache: Any) -> None:
                 await fork._clear_stale_adm_token(cache)
                 fcm = await fork._setup_fcm_receiver(cache)
                 await fork._await_push_credentials(cache)
-            names = await _list_devices(session, cache)
-            _write(f"{len(names)} device(s) found")
-            for name in names:
-                _write(f"  {name}")
+            devices = await fetch_devices(session, cache)
+            _write(f"{len(devices)} device(s) found")
+            for device in devices:
+                _write(f"  {device.name}")
         finally:
             if fcm is not None:
                 with contextlib.suppress(Exception):

@@ -78,7 +78,7 @@ next implementer never works from a stale interface.
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
 
 **Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`); P9 (`873e4c8`); P2 (`6108ed7`); P6 (`3175c2c`); P10 (`d996629`); P11 (`5d53498`); P4 (`58922e2`);
-P3 (`6267c1c`). Next: wave 4 (P7, P8, P12 in parallel).
+P3 (`6267c1c`); P12 (`70fdec8`); P8 (`3dfae0e`); P7 (`deed58d`). Next: P13, then P14.
 
 ---
 
@@ -610,9 +610,17 @@ def map_exception(exc: BaseException, session: GoogleSession, on_push_failure: C
   Classes are resolved after `load_fork` by attribute lookup; `ConfigEntryAuthFailed` via
   `import_module("homeassistant.exceptions").ConfigEntryAuthFailed` (the stub caches the
   generated class, so identity is stable).
-- `list_devices` uses the same `map_exception`.
-- Backend lifecycle: `start()` = session.open, channel.start (only when auth ok);
-  `stop()` = channel.stop, session.close, both bounded.
+- `list_devices` keeps its `devices_timeout_s` timeout and maps through `map_exception`
+  (timeout -> `upstream_error`, unknown -> `internal_error`).
+- Backend lifecycle: `start()` = session.open, channel.start (only when auth ok); a channel
+  start failure is logged and left to the watchdog's restart. `stop()` = channel.stop, session.close;
+  `FcmPushChannel.stop()` is bounded by `asyncio.timeout(10)` and logs errors.
+- Push-failure wiring: `GoogleBackend.set_push_failure_hook(cb)`; `create_app` sets it via
+  `getattr` with `watchdog.report_failure`.
+- `locate` before start or without auth -> `auth_required`; `push_channel()` is `None` when
+  auth is not ok or the channel is not started.
+- `type_name(pb2, value)` and `fetch_devices(http, cache)` are shared (`mapping.py`,
+  `adapter.py`) with P8.
 
 **Done when.** Tests: proxy flag set via a fake receiver calling the wrapped callback from a
 thread; fork returning rows -> mapped reports (all four statuses, semantic row with null coords,
@@ -638,6 +646,7 @@ runs the fork's standalone login without its interactive menu and writes a compl
 `:975 _ensure_aas_token`, `:1791 _deferred_writes`, `:1347 _ensure_vault_keys`,
 `:1460 _clear_stale_adm_token`, `:1477 _setup_fcm_receiver`, `:1834 _await_push_credentials`,
 `:2418 _configure_cli_logging`, `KeyBackup/shared_key_retrieval.py:233 _ENV_CLI_PROCESS`.
+Device listing reuses `google.adapter.fetch_devices` (shared with `GoogleBackend`).
 
 **Decisions.**
 - Mirror `main.py:2499 _run_cli` + `:2166 _run_cli_bootstrap` minus the tracker menu and the
@@ -698,13 +707,16 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float
 def movement(prev: LocationFix | None, cur: LocationFix, *, device_name: str, threshold_m: float, at: datetime) -> Moved | None
 class HealthRules:            # state machine, in memory
     def __init__(self, *, locate_fail_threshold: int = 3, gateway_down_after_cycles: int = 2) -> None
-    def on_cycle_health(self, health: Health | None, at: datetime) -> list[DomainEvent]   # None = unreachable
+    def on_cycle_health(self, health: Health | None, at: datetime, *, devices_error: str | None = None) -> list[DomainEvent]   # None = unreachable
     def on_locate_ok(self, device_id: str, device_name: str, at: datetime) -> list[DomainEvent]
     def on_locate_error(self, device_id: str, device_name: str, code: str, at: datetime) -> list[DomainEvent]
-    def should_locate(self) -> bool       # False while auth required or gateway unhealthy this cycle
+    def should_locate(self) -> bool       # still exists; the service no longer uses it
+def locatable(health: Health | None) -> bool   # pure: health present, auth ok, status not down/degraded
 ```
 
 **Decisions.**
+- A `devices_error` (problem code) with otherwise locatable health counts as an unhealthy cycle,
+  reason `device list failed (<code>)`.
 - Movement: both fixes have coordinates, `cur.observed_at > prev.observed_at`, and
   `d > threshold_m` **and** `d > (prev.accuracy_m or 0) + (cur.accuracy_m or 0)` (jitter guard).
 - Health: auth state not `ok` -> `AuthRequired` on the edge only, `AuthRestored` when ok again.
@@ -856,14 +868,17 @@ class TrackerService:
 ```
 
 **Decisions.**
-- Cycle: `health()` (unreachable -> None) -> `rules.on_cycle_health`; if `should_locate()`:
-  `devices()` -> `store.upsert_devices`; locate all devices with
+- Cycle: `health()` (any `GatewayError` -> None); if `locatable(health)`: `devices()`, its
+  `GatewayError` code becomes `devices_error`; then exactly one
+  `rules.on_cycle_health(health, at, devices_error=...)`; only when devices were listed:
+  `store.upsert_devices`, locate all devices with
   `asyncio.Semaphore(locate_concurrency)`; per result: `prev = last_fix(with_coordinates=True)`,
   convert reports, `save_fixes`, movement on the newest coordinate fix newer than `prev`,
   `on_locate_ok`; per `GatewayError`: `on_locate_error(code)`. A `devices()` failure counts
   as an unhealthy cycle.
+- `CycleReport.healthy` and heartbeat `ok` = status ok, auth ok and devices listed.
 - Each event -> `notification_for` -> `notifier.send`, each send in its own try/except (logged).
-- Heartbeat after every cycle: `ok = health is ok and auth ok`.
+- Heartbeat after every cycle: `ok = CycleReport.healthy`.
 - Prune at startup and then when 24 h have passed since the last prune:
   `prune(now - retention_days)`.
 - Schedule: fixed rate; next start = previous start + interval; an overrunning cycle starts

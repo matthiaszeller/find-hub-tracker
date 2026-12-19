@@ -11,7 +11,7 @@ from findhub_gateway.errors import GatewayError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel
-from findhub_gateway.google.mapping import device_from_row, report_from_row
+from findhub_gateway.google.mapping import device_from_row, report_from_row, type_name
 from findhub_gateway.google.session import GoogleSession, read_auth_state
 from findhub_gateway.push import PushChannel
 from findhub_gateway.settings import GatewaySettings
@@ -79,25 +79,9 @@ class GoogleBackend:
             raise GatewayError(ProblemCode.AUTH_REQUIRED)
         try:
             async with asyncio.timeout(self._settings.devices_timeout_s):
-                return await self._fetch_devices()
+                return await fetch_devices(self._session.http, self._session.cache)
         except Exception as exc:
             raise map_exception(exc, self._session, self._on_push_failure) from exc
-
-    async def _fetch_devices(self) -> list[Device]:
-        nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
-        decoder = fork_module("ProtoDecoders.decoder")
-        pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
-        hex_payload = await nbe.async_request_device_list(
-            session=self._session.http, cache=self._session.cache, namespace=""
-        )
-        device_list = decoder.parse_device_list_protobuf(hex_payload)
-        rows: list[dict[str, Any]] = decoder.get_devices_with_location(device_list)
-        devices: list[Device] = []
-        for row in rows:
-            device = device_from_row(row, _type_name(pb2, row.get("device_type")))
-            if device is not None:
-                devices.append(device)
-        return devices
 
     async def locate(self, device_id: str, name: str) -> list[LocationReport]:
         """Call the fork once and map the result; the caller applies the deadline.
@@ -129,14 +113,21 @@ class GoogleBackend:
         return [report for report in reports if report is not None]
 
 
+async def fetch_devices(http: Any, cache: Any) -> list[Device]:
+    """List the account's devices: request, decode, map. Raises the fork's exceptions."""
+    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
+    decoder = fork_module("ProtoDecoders.decoder")
+    pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
+    hex_payload = await nbe.async_request_device_list(session=http, cache=cache, namespace="")
+    device_list = decoder.parse_device_list_protobuf(hex_payload)
+    rows: list[dict[str, Any]] = decoder.get_devices_with_location(device_list)
+    devices: list[Device] = []
+    for row in rows:
+        device = device_from_row(row, type_name(pb2, row.get("device_type")))
+        if device is not None:
+            devices.append(device)
+    return devices
+
+
 def _no_hook() -> None:
     """Default push-failure hook."""
-
-
-def _type_name(pb2: Any, value: object) -> str | None:
-    if not isinstance(value, int) or isinstance(value, bool):
-        return None
-    try:
-        return str(pb2.SpotDeviceType.Name(value))
-    except ValueError:
-        return None
