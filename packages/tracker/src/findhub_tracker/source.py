@@ -12,8 +12,11 @@ class LocationSource(Protocol):
         """Return gateway health. Raises ``GatewayUnreachable``."""
         ...
 
-    async def devices(self) -> list[Device]:
-        """List devices. Raises ``GatewayError`` subclasses."""
+    async def devices(self, *, refresh: bool = False) -> list[Device]:
+        """List devices; ``refresh`` asks the gateway to re-fetch its list first.
+
+        Raises ``GatewayError`` subclasses.
+        """
         ...
 
     async def locate(self, device_id: str) -> LocateResult:
@@ -32,9 +35,9 @@ class GatewaySource(LocationSource):
         """Fetch gateway health."""
         return await self._client.health()
 
-    async def devices(self) -> list[Device]:
+    async def devices(self, *, refresh: bool = False) -> list[Device]:
         """List the gateway's devices."""
-        return await self._client.devices()
+        return await self._client.devices(refresh=refresh)
 
     async def locate(self, device_id: str) -> LocateResult:
         """Locate a device with the configured gateway-side timeout."""

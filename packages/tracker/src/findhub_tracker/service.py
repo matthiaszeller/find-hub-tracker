@@ -6,12 +6,26 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from findhub_contract import AuthState, Device, GatewayError, Health, HealthStatus, LocateResult
+from findhub_contract import (
+    AuthState,
+    Device,
+    GatewayError,
+    Health,
+    HealthStatus,
+    LocateResult,
+)
 
 from findhub_tracker.domain import DeviceInfo, DomainEvent, LocationFix, fix_from_report
 from findhub_tracker.heartbeat import Heartbeat
 from findhub_tracker.notify import Notifier, notification_for
-from findhub_tracker.rules import HealthRules, locatable, movement
+from findhub_tracker.rules import (
+    TRACKER_ERROR_CODE,
+    HealthRules,
+    LocatePolicy,
+    locatable,
+    locate_policy,
+    movement,
+)
 from findhub_tracker.settings import TrackerSettings
 from findhub_tracker.source import LocationSource
 from findhub_tracker.store import Store
@@ -63,6 +77,11 @@ async def _wait(stop: asyncio.Event, delay: float) -> None:
 type _Outcome = LocateResult | GatewayError
 
 
+def _unexpected_failure() -> GatewayError:
+    """The failure recorded for a device whose locate or save raised something unexpected."""
+    return GatewayError(TRACKER_ERROR_CODE, title="unexpected tracker error")
+
+
 class TrackerService:
     """Polls the gateway, stores fixes, and turns changes into notifications."""
 
@@ -87,9 +106,13 @@ class TrackerService:
             gateway_down_after_cycles=settings.gateway_down_after_cycles,
         )
         self._last_prune: datetime | None = None
+        self._refresh_devices = False
 
     async def run_cycle(self, *, early: bool = False) -> CycleReport:
-        """Run one polling cycle. Gateway failures are handled; others propagate.
+        """Run one polling cycle.
+
+        Gateway and per-device failures are handled. Other errors propagate, but the events
+        decided so far are notified first.
 
         Args:
             early: Only affects the log line: the cycle was started by a successful probe.
@@ -98,53 +121,71 @@ class TrackerService:
         events: list[DomainEvent] = []
         await self._maybe_prune(at)
 
-        health = await self._health()
-        healthy = (
-            health is not None
-            and health.status is HealthStatus.OK
-            and health.auth.state is AuthState.OK
-        )
-        devices: list[Device] | None = None
+        healthy = False
+        can_locate = False
+        health: Health | None = None
         devices_error: str | None = None
-        can_locate = locatable(health)
-        if can_locate:
-            try:
-                devices = await self._source.devices()
-            except GatewayError as e:
-                _log.warning("listing devices failed", exc_info=True)
-                devices_error = e.code
-                healthy = False
-        events += self._rules.on_cycle_health(health, at, devices_error=devices_error)
         located = failed = new_fixes = 0
+        try:
+            health = await self._health()
+            healthy = (
+                health is not None
+                and health.status is HealthStatus.OK
+                and health.auth.state is AuthState.OK
+            )
+            devices: list[Device] | None = None
+            can_locate = locatable(health)
+            if can_locate:
+                try:
+                    devices = await self._source.devices(refresh=self._refresh_devices)
+                    self._refresh_devices = False
+                except GatewayError as e:
+                    _log.warning("listing devices failed", exc_info=True)
+                    devices_error = e.code
+                    healthy = False
+            events += self._rules.on_cycle_health(health, at, devices_error=devices_error)
 
-        if devices is not None:
-            infos = [
-                DeviceInfo(
-                    id=d.id,
-                    name=d.name,
-                    type=d.type,
-                    manufacturer=d.manufacturer,
-                    model=d.model,
-                    last_listed_at=at,
-                )
-                for d in devices
-            ]
-            await asyncio.to_thread(self._store.upsert_devices, infos)
-            outcomes = await self._locate_all([d.id for d in devices])
-            for info in infos:
-                outcome = outcomes[info.id]
-                if isinstance(outcome, GatewayError):
+            if devices is not None:
+                infos = [
+                    DeviceInfo(
+                        id=d.id,
+                        name=d.name,
+                        type=d.type,
+                        manufacturer=d.manufacturer,
+                        model=d.model,
+                        last_listed_at=at,
+                    )
+                    for d in devices
+                ]
+                await asyncio.to_thread(self._store.upsert_devices, infos)
+                outcomes = await self._locate_all([d.id for d in devices])
+                for info in infos:
+                    outcome = outcomes[info.id]
+                    if isinstance(outcome, LocateResult):
+                        try:
+                            inserted, moved = await self._persist(info, outcome, at)
+                        except Exception:
+                            # A database problem, not a locate failure: no rule sees it, but
+                            # the cycle is reported unhealthy.
+                            _log.exception("saving fixes of %s failed", info.id)
+                            failed += 1
+                            healthy = False
+                            continue
+                        else:
+                            located += 1
+                            new_fixes += inserted
+                            events += self._rules.on_locate_ok(info.id, info.name, at)
+                            if moved is not None:
+                                events.append(moved)
+                            continue
                     failed += 1
+                    if locate_policy(outcome.code) is LocatePolicy.COUNT_AND_REFRESH:
+                        self._refresh_devices = True
                     events += self._rules.on_locate_error(info.id, info.name, outcome.code, at)
-                    continue
-                located += 1
-                inserted, moved = await self._persist(info, outcome, at)
-                new_fixes += inserted
-                events += self._rules.on_locate_ok(info.id, info.name, at)
-                if moved is not None:
-                    events.append(moved)
 
-        await self._notify(events)
+        finally:
+            # Also on cancellation: decided events must not be lost.
+            await self._notify(events)
         if self._heartbeat is not None:
             await self._heartbeat.ping(ok=healthy)
         prefix = "cycle (early, gateway recovered)" if early else "cycle"
@@ -240,6 +281,9 @@ class TrackerService:
                 except GatewayError as e:
                     _log.warning("locate %s failed: %s", device_id, e.code)
                     outcomes[device_id] = e
+                except Exception:
+                    _log.exception("locate %s failed unexpectedly", device_id)
+                    outcomes[device_id] = _unexpected_failure()
 
         async with asyncio.TaskGroup() as tg:
             for device_id in device_ids:
@@ -279,11 +323,11 @@ class TrackerService:
     async def _maybe_prune(self, at: datetime) -> None:
         if self._last_prune is not None and at - self._last_prune < _PRUNE_EVERY:
             return
-        self._last_prune = at
         cutoff = at - timedelta(days=self._settings.retention_days)
         try:
             deleted = await asyncio.to_thread(self._store.prune, cutoff)
         except Exception:
             _log.exception("pruning failed")
         else:
+            self._last_prune = at
             _log.info("pruned %d old fixes", deleted)

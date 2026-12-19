@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, PushHealth
+from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, ProblemCode, PushHealth
 
 from findhub_tracker.domain import (
     AuthRequired,
@@ -11,7 +11,7 @@ from findhub_tracker.domain import (
     LocateFailing,
     LocateRecovered,
 )
-from findhub_tracker.rules import HealthRules, locatable
+from findhub_tracker.rules import HealthRules, LocatePolicy, locatable, locate_policy
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -131,8 +131,8 @@ def test_decrypt_failed_immediate_once() -> None:
     assert r.on_locate_error("d1", "P", "locate_timeout", t(11)) == []  # already failing
 
 
-@pytest.mark.parametrize("code", ["push_unavailable", "auth_required", "device_not_found"])
-def test_non_counting_codes(code: str) -> None:
+@pytest.mark.parametrize("code", ["push_unavailable", "auth_required"])
+def test_health_path_codes_are_not_counted(code: str) -> None:
     r = HealthRules()
     for i in range(10):
         assert r.on_locate_error("d1", "P", code, t(i)) == []
@@ -171,3 +171,38 @@ def test_locatable() -> None:
     assert not locatable(None)
     assert not locatable(make_health(HealthStatus.DEGRADED))
     assert not locatable(make_health(auth=AuthState.REVOKED))
+
+
+# The locate error policy: every ProblemCode, the client-side code, and an unknown code.
+POLICY_ROWS = [
+    ("unauthorized", LocatePolicy.ALERT_NOW),
+    ("device_not_found", LocatePolicy.COUNT_AND_REFRESH),
+    ("invalid_request", LocatePolicy.COUNT),
+    ("upstream_error", LocatePolicy.COUNT),
+    ("auth_required", LocatePolicy.HEALTH_PATH),
+    ("push_unavailable", LocatePolicy.HEALTH_PATH),
+    ("locate_timeout", LocatePolicy.COUNT),
+    ("decrypt_failed", LocatePolicy.ALERT_NOW),
+    ("internal_error", LocatePolicy.COUNT),
+    ("unreachable", LocatePolicy.COUNT),
+    ("tracker_error", LocatePolicy.COUNT),
+    ("some_future_code", LocatePolicy.COUNT),
+]
+
+
+def test_policy_covers_every_problem_code() -> None:
+    assert {code for code, _ in POLICY_ROWS} >= {c.value for c in ProblemCode}
+
+
+@pytest.mark.parametrize(("code", "policy"), POLICY_ROWS)
+def test_locate_policy_rows(code: str, policy: LocatePolicy) -> None:
+    assert locate_policy(code) is policy
+    r = HealthRules(locate_fail_threshold=3)
+    events = [e for i in range(3) for e in r.on_locate_error("d1", "P", code, t(i))]
+    match policy:
+        case LocatePolicy.HEALTH_PATH:
+            assert events == []
+        case LocatePolicy.ALERT_NOW:
+            assert [e.consecutive for e in events if isinstance(e, LocateFailing)] == [1]
+        case _:
+            assert [e.consecutive for e in events if isinstance(e, LocateFailing)] == [3]

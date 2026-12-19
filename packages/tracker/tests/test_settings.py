@@ -1,4 +1,5 @@
 import pytest
+from findhub_contract import MAX_LOCATE_TIMEOUT_S, MIN_LOCATE_TIMEOUT_S
 
 from findhub_tracker.settings import TrackerSettings
 
@@ -48,3 +49,16 @@ def test_retry_interval_env_and_validation(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("RETRY_INTERVAL_S", "0")
     with pytest.raises(ValueError):
         TrackerSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("value", [0, MIN_LOCATE_TIMEOUT_S - 1, MAX_LOCATE_TIMEOUT_S + 1, 200])
+def test_locate_timeout_out_of_range_fails(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
+    monkeypatch.setenv("LOCATE_TIMEOUT_S", str(value))
+    with pytest.raises(ValueError):
+        TrackerSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("value", [MIN_LOCATE_TIMEOUT_S, MAX_LOCATE_TIMEOUT_S])
+def test_locate_timeout_bounds_are_accepted(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
+    monkeypatch.setenv("LOCATE_TIMEOUT_S", str(value))
+    assert TrackerSettings(_env_file=None).locate_timeout_s == value

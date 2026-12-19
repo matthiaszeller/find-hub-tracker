@@ -2,7 +2,11 @@
 
 from typing import Literal
 
-from findhub_contract import DEFAULT_LOCATE_TIMEOUT_S
+from findhub_contract import (
+    DEFAULT_LOCATE_TIMEOUT_S,
+    MAX_LOCATE_TIMEOUT_S,
+    MIN_LOCATE_TIMEOUT_S,
+)
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,7 +21,9 @@ class TrackerSettings(BaseSettings):
     database_url: str = "sqlite:///data/tracker/tracker.db"
     poll_interval_s: float = 300
     retry_interval_s: float = Field(30, gt=0)
-    locate_timeout_s: int = DEFAULT_LOCATE_TIMEOUT_S
+    locate_timeout_s: int = Field(
+        DEFAULT_LOCATE_TIMEOUT_S, ge=MIN_LOCATE_TIMEOUT_S, le=MAX_LOCATE_TIMEOUT_S
+    )
     locate_concurrency: int = 2
     move_threshold_m: float = 100
     locate_fail_threshold: int = 3

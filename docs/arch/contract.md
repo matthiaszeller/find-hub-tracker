@@ -48,8 +48,8 @@ Everything is imported from the package root; nobody imports a submodule directl
 | Client | `GatewayClient` | - | `cli` builds it; `source.GatewaySource` wraps it |
 | Errors | `GatewayError`, `UNREACHABLE_CODE` | - (has its own `GatewayError`) | `service`, `cli` catch `GatewayError` and read `.code`; `rules` compares codes |
 | Errors, per code | `DeviceNotFound` … `InternalError`, `GatewayUnreachable`, `error_from_problem` | - | not in `src/`; only `tracker/tests` (`test_source`, `test_service`) |
-| Constants | `DEFAULT_LOCATE_TIMEOUT_S` | - | `settings` default |
-| Unused outside contract | `MIN_/MAX_LOCATE_TIMEOUT_S`, `UtcDateTime`, `DEFAULT_REQUEST_TIMEOUT_S` | - | - (`tracker/db.py` defines its own `UtcDateTime` column type) |
+| Constants | `DEFAULT_/MIN_/MAX_LOCATE_TIMEOUT_S` | - | `settings` default and bounds |
+| Unused outside contract | `UtcDateTime`, `DEFAULT_REQUEST_TIMEOUT_S` | - | - (`tracker/db.py` defines its own `UtcDateTime` column type) |
 
 ## 5. Main flow: tracker call to models or errors
 
@@ -88,9 +88,9 @@ Server side mirrors it: gateway code raises its own `findhub_gateway.errors.Gate
   body that fails validation and for an error body that is not a problem document, and
   it is a `GatewayError` subclass whose `unreachable` code is not a `ProblemCode`
   (`UNREACHABLE_CODE` is a separate string constant).
-- **`locate` can raise `pydantic.ValidationError`**, not a `GatewayError`, for an
-  out-of-range `timeout_s` (`client.py:135-136`); `timeout_s=0` silently becomes 65
-  (`timeout_s or DEFAULT_LOCATE_TIMEOUT_S`, `client.py:135`).
+- **`locate` raises `ValueError`**, not a `GatewayError`, for an out-of-range `timeout_s`
+  (a wiring mistake, checked before sending); only `None` means the default (65), `0` is
+  rejected. The tracker bounds `LOCATE_TIMEOUT_S` with the same constants (fixed in R02, C-05).
 - **Lossy time serialisation.** `UtcDateTime` serialises with `strftime("%...%SZ")`, so
   microseconds are dropped on the wire (`models.py:48`); the tracker defines a different
   `UtcDateTime` (an SQLAlchemy column type) under the same name.

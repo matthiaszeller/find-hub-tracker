@@ -1,6 +1,8 @@
 """Pure rules: movement detection and the health/alert state machine."""
 
+from collections.abc import Mapping
 from datetime import datetime
+from enum import StrEnum
 from typing import Final
 
 from findhub_contract import UNREACHABLE_CODE, AuthState, Health, HealthStatus, ProblemCode
@@ -18,17 +20,44 @@ from findhub_tracker.domain import (
 )
 from findhub_tracker.geo import haversine_m
 
-# Per-device codes that count towards ``locate_fail_threshold``.
-_COUNTED_CODES: Final = frozenset(
-    {
-        ProblemCode.LOCATE_TIMEOUT,
-        ProblemCode.UPSTREAM_ERROR,
-        ProblemCode.INTERNAL_ERROR,
-        UNREACHABLE_CODE,
-    }
-)
-# Per-device codes that alert at the first occurrence.
-_IMMEDIATE_CODES: Final = frozenset({ProblemCode.DECRYPT_FAILED})
+
+class LocatePolicy(StrEnum):
+    """What the tracker does with a failed locate of one device."""
+
+    COUNT = "count"
+    """Counts towards ``locate_fail_threshold``."""
+    COUNT_AND_REFRESH = "count_and_refresh"
+    """Counts, and the next device listing asks the gateway to refresh its list."""
+    ALERT_NOW = "alert_now"
+    """``LocateFailing`` at the first occurrence."""
+    HEALTH_PATH = "health_path"
+    """Not a per-device failure: the health rules (``/health``) own it."""
+
+
+# Code of failures inside the tracker itself (not the gateway), e.g. a bug in locate handling.
+TRACKER_ERROR_CODE: Final = "tracker_error"
+
+# One row per ``ProblemCode`` (see "Errors" in gateway-api.md) plus the client-side
+# ``unreachable`` and the tracker's own ``tracker_error``.
+# Codes not listed here are unknown future codes and count.
+LOCATE_POLICY: Final[Mapping[str, LocatePolicy]] = {
+    ProblemCode.UNAUTHORIZED: LocatePolicy.ALERT_NOW,
+    ProblemCode.DEVICE_NOT_FOUND: LocatePolicy.COUNT_AND_REFRESH,
+    ProblemCode.INVALID_REQUEST: LocatePolicy.COUNT,
+    ProblemCode.UPSTREAM_ERROR: LocatePolicy.COUNT,
+    ProblemCode.AUTH_REQUIRED: LocatePolicy.HEALTH_PATH,
+    ProblemCode.PUSH_UNAVAILABLE: LocatePolicy.HEALTH_PATH,
+    ProblemCode.LOCATE_TIMEOUT: LocatePolicy.COUNT,
+    ProblemCode.DECRYPT_FAILED: LocatePolicy.ALERT_NOW,
+    ProblemCode.INTERNAL_ERROR: LocatePolicy.COUNT,
+    UNREACHABLE_CODE: LocatePolicy.COUNT,
+    TRACKER_ERROR_CODE: LocatePolicy.COUNT,
+}
+
+
+def locate_policy(code: str) -> LocatePolicy:
+    """The policy for a locate error code; unknown codes count."""
+    return LOCATE_POLICY.get(code, LocatePolicy.COUNT)
 
 
 def movement(
@@ -188,15 +217,16 @@ class HealthRules:
             at: Event time.
 
         Returns:
-            ``LocateFailing`` on the edge (threshold reached, or first ``decrypt_failed``).
+            ``LocateFailing`` on the edge (threshold reached, or an ``ALERT_NOW`` code).
         """
-        if code not in _COUNTED_CODES and code not in _IMMEDIATE_CODES:
+        policy = locate_policy(code)
+        if policy is LocatePolicy.HEALTH_PATH:
             return []
         count = self._errors.get(device_id, 0) + 1
         self._errors[device_id] = count
         if device_id in self._failing:
             return []
-        if code in _IMMEDIATE_CODES or count >= self._fail_threshold:
+        if policy is LocatePolicy.ALERT_NOW or count >= self._fail_threshold:
             self._failing.add(device_id)
             return [
                 LocateFailing(

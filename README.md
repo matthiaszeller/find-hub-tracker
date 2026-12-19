@@ -121,7 +121,7 @@ Tracker:
 | `DATABASE_URL` | `sqlite:///data/tracker/tracker.db` | SQLAlchemy URL; only SQLite is tested and shipped |
 | `POLL_INTERVAL_S` | `300` | Seconds between polling cycles |
 | `RETRY_INTERVAL_S` | `30` | After a skipped cycle (gateway not ready), seconds between `/health` probes; a ready gateway triggers a cycle at once. Must be > 0; no probing if >= `POLL_INTERVAL_S` |
-| `LOCATE_TIMEOUT_S` | `65` | Gateway-side timeout per locate |
+| `LOCATE_TIMEOUT_S` | `65` | Gateway-side timeout per locate, 5 to 120; the tracker refuses to start otherwise |
 | `LOCATE_CONCURRENCY` | `2` | Devices located in parallel |
 | `MOVE_THRESHOLD_M` | `100` | Minimum distance for a "moved" notification |
 | `LOCATE_FAIL_THRESHOLD` | `3` | Consecutive failed locates before a locate-failing alert |

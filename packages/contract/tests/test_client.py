@@ -192,3 +192,13 @@ async def test_locate_quotes_id_sends_body_and_extends_read_timeout() -> None:
     assert json.loads(seen[1].content) == {"timeout_s": 30}
     assert seen[1].extensions["timeout"]["read"] == 30 + _LOCATE_HTTP_MARGIN_S
     assert seen[1].extensions["timeout"]["connect"] == DEFAULT_REQUEST_TIMEOUT_S
+
+
+@pytest.mark.parametrize("timeout_s", [0, 4, 121])
+async def test_locate_rejects_out_of_range_timeout(timeout_s: int) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("must not send")
+
+    async with GatewayClient("http://gw/v1", transport=httpx.MockTransport(handler)) as c:
+        with pytest.raises(ValueError):
+            await c.locate("x", timeout_s=timeout_s)

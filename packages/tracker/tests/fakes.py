@@ -1,7 +1,9 @@
 """Shared test doubles: scripted source, recording notifier, fixed clock."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from findhub_contract import (
     AuthHealth,
     AuthState,
@@ -12,7 +14,11 @@ from findhub_contract import (
     PushHealth,
 )
 
+from findhub_tracker.db import make_engine
+from findhub_tracker.domain import DeviceInfo, LocationFix
+from findhub_tracker.heartbeat import Heartbeat
 from findhub_tracker.notify import Notification
+from findhub_tracker.store import Store
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -71,6 +77,7 @@ class FakeSource:
         self._locate = locate_results or {}
         self.health_calls = 0
         self.devices_calls = 0
+        self.refresh_flags: list[bool] = []
         self.locate_calls: dict[str, int] = {}
 
     async def health(self) -> Health:
@@ -78,7 +85,8 @@ class FakeSource:
         self.health_calls += 1
         return _next(self._health, i)
 
-    async def devices(self) -> list[Device]:
+    async def devices(self, *, refresh: bool = False) -> list[Device]:
+        self.refresh_flags.append(refresh)
         i = self.devices_calls
         self.devices_calls += 1
         return _next(self._devices, i)
@@ -100,3 +108,46 @@ class RecordingNotifier:
         self.sent.append(n)
         if self.fail:
             raise RuntimeError("notifier failed")
+
+
+class FailingStore(Store):
+    """An in-memory ``Store`` whose chosen operations raise ``RuntimeError``.
+
+    ``fail_prunes`` makes only the first N prunes fail.
+    """
+
+    def __init__(
+        self, *, fail_save: bool = False, fail_upsert: bool = False, fail_prunes: int = 0
+    ) -> None:
+        super().__init__(make_engine("sqlite://"))
+        self.fail_save = fail_save
+        self.fail_upsert = fail_upsert
+        self.fail_prunes = fail_prunes
+        self.prune_calls = 0
+
+    def save_fixes(self, fixes: Sequence[LocationFix]) -> int:
+        if self.fail_save:
+            raise RuntimeError("save failed")
+        return super().save_fixes(fixes)
+
+    def upsert_devices(self, devices: Sequence[DeviceInfo]) -> None:
+        if self.fail_upsert:
+            raise RuntimeError("upsert failed")
+        super().upsert_devices(devices)
+
+    def prune(self, older_than: datetime) -> int:
+        self.prune_calls += 1
+        if self.prune_calls <= self.fail_prunes:
+            raise RuntimeError("prune failed")
+        return super().prune(older_than)
+
+
+class RecordingHeartbeat(Heartbeat):
+    """A ``Heartbeat`` that records ``ok`` instead of calling out."""
+
+    def __init__(self) -> None:
+        super().__init__("http://heartbeat.invalid", httpx.AsyncClient())
+        self.pings: list[bool] = []
+
+    async def ping(self, *, ok: bool) -> None:
+        self.pings.append(ok)

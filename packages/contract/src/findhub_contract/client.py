@@ -120,20 +120,24 @@ class GatewayClient:
 
         Args:
             device_id: Gateway-side id of the device.
-            timeout_s: Seconds the gateway waits for a fix. Defaults to 65 when omitted.
+            timeout_s: Seconds the gateway waits for a fix. ``None`` means the default (65).
 
         Returns:
             The locate result, with reports newest first.
 
         Raises:
-            pydantic.ValidationError: If ``timeout_s`` is outside 5 to 120 (checked before sending).
+            ValueError: If ``timeout_s`` is outside the contract's range (checked before
+                sending); a wiring mistake, not a gateway failure.
             DeviceNotFound: If the device is unknown to the gateway.
             LocateTimeout: If the gateway's locate wait expired.
             GatewayUnreachable: On transport errors, timeouts, or an unparseable body.
             GatewayError: For any other error status, mapped from the problem body.
         """
-        effective = timeout_s or DEFAULT_LOCATE_TIMEOUT_S
-        body = LocateRequest(timeout_s=effective).model_dump(mode="json")
+        effective = DEFAULT_LOCATE_TIMEOUT_S if timeout_s is None else timeout_s
+        try:
+            body = LocateRequest(timeout_s=effective).model_dump(mode="json")
+        except ValidationError as exc:
+            raise ValueError(f"locate timeout_s={effective} is out of range") from exc
         read_s = effective + _LOCATE_HTTP_MARGIN_S
         timeout = httpx.Timeout(self._timeout_s, read=max(read_s, self._timeout_s))
         response = await self._send(

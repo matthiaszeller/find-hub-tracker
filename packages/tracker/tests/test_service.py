@@ -6,7 +6,15 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from fakes import T0, FakeSource, FixedClock, RecordingNotifier, make_health
+from fakes import (
+    T0,
+    FailingStore,
+    FakeSource,
+    FixedClock,
+    RecordingHeartbeat,
+    RecordingNotifier,
+    make_health,
+)
 from findhub_contract import (
     AuthState,
     Device,
@@ -21,6 +29,7 @@ from findhub_contract import (
     ReportStatus,
 )
 
+from findhub_tracker.heartbeat import Heartbeat
 from findhub_tracker.service import TrackerService, utcnow
 from findhub_tracker.settings import TrackerSettings
 from findhub_tracker.store import Store
@@ -66,9 +75,11 @@ class Env:
         notifier: RecordingNotifier | None = None,
         poll_interval_s: float = 0.05,
         retry_interval_s: float = 30,
+        store: Store | None = None,
+        heartbeat: Heartbeat | None = None,
     ) -> None:
         self.clock = FixedClock()
-        self.store = Store.from_url("sqlite://")
+        self.store = store or Store.from_url("sqlite://")
         self.notifier = notifier or RecordingNotifier()
         self.settings = TrackerSettings(
             _env_file=None, poll_interval_s=poll_interval_s, retry_interval_s=retry_interval_s
@@ -77,7 +88,7 @@ class Env:
             source=source,
             store=self.store,
             notifier=self.notifier,
-            heartbeat=None,
+            heartbeat=heartbeat,
             settings=self.settings,
             now=self.clock,
         )
@@ -363,3 +374,112 @@ async def test_skipped_cycle_line(
 async def test_devices_failure_is_not_a_skip() -> None:
     r = await Env(FakeSource(devices=[GatewayUnreachable()])).service.run_cycle()
     assert not r.skipped
+
+
+def _two_device_source() -> FakeSource:
+    other = Device(id="d2", name="Keys")
+    ok2 = LocateResult(device_id="d2", requested_at=T0, completed_at=T0, reports=[report()])
+    return FakeSource(
+        devices=[[DEV, other]],
+        locate_results={"d1": [RuntimeError("boom")], "d2": [ok2]},
+    )
+
+
+async def test_unexpected_locate_error_is_that_devices_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    env = Env(_two_device_source())
+    r = await env.service.run_cycle()
+    assert (r.located, r.failed, r.new_fixes) == (1, 1, 1)
+    assert any("d1" in rec.getMessage() and rec.exc_info for rec in caplog.records)
+    # counted as tracker_error: the third failure alerts
+    await env.service.run_cycle()
+    await env.service.run_cycle()
+    assert [(n.title, n.body) for n in env.notifier.sent] == [
+        ("Cannot locate Phone", "3 failures in a row, last error: tracker_error")
+    ]
+
+
+async def test_failed_save_is_logged_and_unhealthy_but_not_a_locate_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    heartbeat = RecordingHeartbeat()
+    store = FailingStore(fail_save=True)
+    env = Env(source_with(result(report())), store=store, heartbeat=heartbeat)
+    reports = [await env.service.run_cycle() for _ in range(4)]
+    assert [(r.located, r.failed, r.healthy) for r in reports] == [(0, 1, False)] * 4
+    assert any("d1" in rec.getMessage() and rec.exc_info for rec in caplog.records)
+    assert env.notifier.sent == []  # no "Cannot locate"
+    assert heartbeat.pings == [False] * 4
+
+
+async def test_failed_save_of_one_device_does_not_stop_the_others() -> None:
+    src = FakeSource(
+        devices=[[DEV, Device(id="d2", name="Keys")]],
+        locate_results={
+            "d1": [result(report())],
+            "d2": [LocateResult(device_id="d2", requested_at=T0, completed_at=T0, reports=[])],
+        },
+    )
+    store = FailingStore(fail_save=True)
+    env = Env(src, store=store)
+    r = await env.service.run_cycle()
+    assert (r.located, r.failed) == (0, 2)
+    assert src.locate_calls == {"d1": 1, "d2": 1}
+
+
+async def test_recovery_event_is_notified_when_cycle_fails_later() -> None:
+    src = FakeSource(
+        health=[make_health(auth=AuthState.MISSING), make_health()],
+        devices=[[DEV]],
+        locate_results={"d1": [result(report())]},
+    )
+    store = FailingStore()
+    env = Env(src, store=store)
+    await env.service.run_cycle()  # AuthRequired
+    env.notifier.sent.clear()
+    store.fail_upsert = True
+    with pytest.raises(RuntimeError):
+        await env.service.run_cycle()
+    assert [n.title for n in env.notifier.sent] == ["Google sign-in restored"]
+
+
+async def test_device_not_found_counts_and_next_listing_refreshes() -> None:
+    gone = GatewayError(ProblemCode.DEVICE_NOT_FOUND)
+    src = source_with(gone)
+    env = Env(src)
+    reports = [await env.service.run_cycle() for _ in range(3)]
+    assert [r.events for r in reports] == [0, 0, 1]
+    assert src.refresh_flags == [False, True, True]
+    assert [n.body for n in env.notifier.sent] == [
+        "3 failures in a row, last error: device_not_found"
+    ]
+
+
+async def test_refresh_flag_clears_once_the_device_is_located_again() -> None:
+    gone = GatewayError(ProblemCode.DEVICE_NOT_FOUND)
+    src = source_with(gone, result(report()), result(report()))
+    env = Env(src)
+    for _ in range(3):
+        await env.service.run_cycle()
+    assert src.refresh_flags == [False, True, False]
+
+
+async def test_refresh_is_kept_when_the_refreshing_listing_fails() -> None:
+    gone = GatewayError(ProblemCode.DEVICE_NOT_FOUND)
+    src = FakeSource(
+        devices=[[DEV], GatewayUnreachable(), [DEV]],
+        locate_results={"d1": [gone]},
+    )
+    env = Env(src)
+    for _ in range(3):
+        await env.service.run_cycle()
+    assert src.refresh_flags == [False, True, True]
+
+
+async def test_failed_prune_is_retried_next_cycle() -> None:
+    store = FailingStore(fail_prunes=1)
+    env = Env(source_with(result(report())), store=store)
+    for _ in range(3):
+        await env.service.run_cycle()
+    assert store.prune_calls == 2
