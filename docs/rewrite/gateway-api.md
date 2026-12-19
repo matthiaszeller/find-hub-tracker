@@ -10,7 +10,7 @@ schedule, store history or notify. The tracker calls it over HTTP.
 | Topic | Rule |
 |---|---|
 | Base URL | `http://gateway:8080/v1` on the internal compose network. The port is not published to the host. |
-| Auth | None by default (internal network). Optional shared secret: if `GATEWAY_TOKEN` is set, every request needs `Authorization: Bearer <token>`. |
+| Auth | None by default (internal network). Optional shared secret: if `GATEWAY_TOKEN` is set, every request except `GET /v1/health` needs `Authorization: Bearer <token>`. |
 | Format | JSON, UTF-8. Field names in `snake_case`. |
 | Time | ISO 8601 in UTC with `Z`, e.g. `2026-12-19T14:03:22Z`. |
 | Coordinates | WGS 84 decimal degrees (floats). Distances in metres. |
@@ -82,10 +82,10 @@ the Nova request, waits for the FCM push, decrypts). Typically takes 5–30 s.
 Request body (optional):
 
 ```json
-{ "timeout_s": 45 }
+{ "timeout_s": 65 }
 ```
 
-`timeout_s`: 5–120, default 45.
+`timeout_s`: 5–120, default 65 (the vendored code's own guard is 30 + 30 + 5 s).
 
 `200`:
 
@@ -116,7 +116,7 @@ Request body (optional):
 | `observed_at` | When the device was seen, from the report itself (not the request time). |
 | `latitude`, `longitude` | `null` for `status: semantic` reports, which carry only a label such as "Home". |
 | `altitude_m`, `accuracy_m` | Optional. |
-| `source` | `own` (reported by the device itself, decrypted with the owner key) · `network` (seen by other phones). |
+| `source` | `own` (reported by the device itself, decrypted with the owner key) · `network` (seen by other phones) · `unknown` (fallback for values a newer gateway might add). |
 | `status` | `last_known` · `crowdsourced` · `aggregated` · `semantic` · `unknown`. |
 | `battery_pct` | Phones only, when Google includes it. Always `null` for tags. |
 
@@ -136,7 +136,7 @@ Every error is `application/problem+json`:
 ```json
 {
   "type": "https://findhub.local/problems/locate_timeout",
-  "title": "No location reply within 45 s",
+  "title": "No location reply within 65 s",
   "status": 504,
   "code": "locate_timeout",
   "detail": "Google accepted the request but no push arrived."

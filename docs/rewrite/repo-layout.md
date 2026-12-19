@@ -146,13 +146,15 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://localhost:8080/v1/health').status != 200)"]
       interval: 60s
       retries: 3
-    restart: unless-stopped
+      start_period: 60s
+    restart: unless-stopped                   # restarts it when the process exits
     # no ports: reachable only from the tracker
 
   tracker:
     build: packages/tracker
     depends_on:
-      gateway: { condition: service_healthy }
+      gateway: { condition: service_started }  # not healthy: a gateway down for auth
+                                                # must not stop the tracker from alerting
     volumes:
       - ./data/tracker:/data
     environment:
@@ -162,9 +164,10 @@ services:
     restart: unless-stopped
 ```
 
-The tracker starts only once the gateway is healthy. If the push listener dies
-and the watchdog cannot bring it back, the healthcheck fails and Docker
-restarts the gateway.
+Plain Docker does not restart a container just because it is unhealthy; the
+healthcheck only reports. So the gateway's watchdog first nudges and restarts
+the push listener itself, and if it is still down after 15 minutes it exits the
+process, which `restart: unless-stopped` turns into a container restart.
 
 ## Host-side auth
 
