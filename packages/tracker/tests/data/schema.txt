@@ -1,0 +1,27 @@
+journal_mode wal
+table devices
+  column id VARCHAR NOT NULL default=None pk=1
+  column name VARCHAR NOT NULL default=None pk=0
+  column type VARCHAR NOT NULL default=None pk=0
+  column manufacturer VARCHAR NULL default=None pk=0
+  column model VARCHAR NULL default=None pk=0
+  column first_seen_at DATETIME NOT NULL default=None pk=0
+  column last_listed_at DATETIME NOT NULL default=None pk=0
+  unique sqlite_autoindex_devices_1 (id) origin=pk
+table fixes
+  column id INTEGER NOT NULL default=None pk=1
+  column device_id VARCHAR NOT NULL default=None pk=0
+  column observed_at DATETIME NOT NULL default=None pk=0
+  column received_at DATETIME NOT NULL default=None pk=0
+  column latitude FLOAT NULL default=None pk=0
+  column longitude FLOAT NULL default=None pk=0
+  column altitude_m FLOAT NULL default=None pk=0
+  column accuracy_m FLOAT NULL default=None pk=0
+  column source VARCHAR NOT NULL default=None pk=0
+  column status VARCHAR NOT NULL default=None pk=0
+  column semantic_label VARCHAR NULL default=None pk=0
+  column battery_pct INTEGER NULL default=None pk=0
+  foreign_key device_id -> devices.id on_update=NO ACTION on_delete=NO ACTION
+  index ix_fix_device_observed (device_id, observed_at) origin=c
+  index ix_fix_observed (observed_at) origin=c
+  unique sqlite_autoindex_fixes_1 (device_id, observed_at, source) origin=u
