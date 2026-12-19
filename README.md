@@ -227,3 +227,11 @@ With real credentials, on the host (not in CI):
 
 `capture_fixtures.py` (see "Capturing live fixtures") covers the first three steps and
 writes anonymized output, so it can serve as the smoke test.
+
+### Known issues
+
+- **Locate may return a stale fix.** In the first live run (2026-12-19), every locate
+  returned within about 1 s with the same reports as before: the phone's last fix stayed at
+  the same time across cycles 12 minutes apart (`new_fixes=0`). Either Google does not
+  refresh a device that isn't moving, or the gateway returns the last known report without
+  waiting for the fresh one that the push channel should deliver. Not investigated yet.
