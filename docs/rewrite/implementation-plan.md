@@ -45,6 +45,15 @@ next implementer never works from a stale interface.
 - Parallel phases run in separate worktrees (`isolation: "worktree"`); merge one at
   a time and re-run `uv lock` + `make check` after each merge. P3 and P4 both edit
   `api.py`: expect a small merge, or run them one after the other.
+  - The harness cuts agent worktrees from `main` (the pre-rewrite code), not `rewrite`.
+    The implementer's first step is `git reset --hard <tip of rewrite>` in its own
+    worktree and a check that `git log -1` shows that commit; the task names the commit.
+  - Merge by committing in the worktree (`phase N: <goal>`), rebasing onto `rewrite` and
+    fast-forwarding, so history stays one commit per phase; then remove the worktree
+    and its branch.
+  - On the dev machine the repo is on an NTFS (fuseblk) mount where every file is owned
+    by root; git works in agent worktrees only because `~/.gitconfig` has
+    `safe.directory = <repo>/.claude/worktrees/*`. Elsewhere this is not needed.
 
 ## Phase map
 
@@ -67,6 +76,8 @@ next implementer never works from a stale interface.
 | 14 | Dockerfiles, compose, `.env.example`, README                                                      | chore       | low  | 7, 8, 13   | —                  |
 
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
+
+**Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`). Next: P2 and P9 (parallel).
 
 ---
 
@@ -363,9 +374,11 @@ the fork's standalone CLI loads it and imports cleanly on Python 3.15.
 - Every copied file must `compile()` under the running interpreter (3.15).
 - AST-walk every copied file: all `import`/`from` (any depth; relative resolved) except bodies
   of `if TYPE_CHECKING:`, plus string args of `import_module("custom_components.googlefindmy...")`.
-- Internal targets must resolve to a copied file, a module attribute of one, or be in
-  `ALLOWED_MISSING` with its reason: `api` (main.py, `except ImportError`),
-  `SpotApi.CreateBleDevice.create_ble_device` and
+- Internal targets must resolve to a copied module or package, or be in `ALLOWED_MISSING`
+  with its reason. For `from X import Y`, `Y` is accepted as an attribute of a copied `X`
+  without checking that it exists (generated `*_pb2` classes and `TYPE_CHECKING`-only names
+  gave false positives); only a missing `X` fails. `ALLOWED_MISSING`: `api` (main.py,
+  `except ImportError`), `SpotApi.CreateBleDevice.create_ble_device` and
   `SpotApi.UploadPrecomputedPublicKeyIds.upload_precomputed_public_key_ids`
   (`nbe_list_devices._async_cli_main` only; never called), `get_proto_decoder`
   (attribute of main.py's virtual package).
