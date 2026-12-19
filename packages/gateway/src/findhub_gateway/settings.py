@@ -24,6 +24,7 @@ class GatewaySettings(BaseSettings):
     push_startup_grace_s: float = 60
     push_nudge_after_s: float = 60
     push_restart_after_s: float = 180
+    push_restart_timeout_s: float = 30
     push_restart_backoff_max_s: float = 600
     push_exit_after_s: float = 900
     log_level: str = "INFO"

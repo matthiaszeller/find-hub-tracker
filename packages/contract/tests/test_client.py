@@ -5,6 +5,8 @@ import httpx
 import pytest
 
 from findhub_contract import (
+    DEFAULT_LOCATE_TIMEOUT_S,
+    DEFAULT_REQUEST_TIMEOUT_S,
     PROBLEM_STATUS,
     PROBLEM_TYPE_BASE,
     AuthRequired,
@@ -22,6 +24,7 @@ from findhub_contract import (
     Unauthorized,
     UpstreamError,
 )
+from findhub_contract.client import _LOCATE_HTTP_MARGIN_S
 
 HEALTH = {
     "status": "down",
@@ -184,8 +187,8 @@ async def test_locate_quotes_id_sends_body_and_extends_read_timeout() -> None:
         await c.locate("x", timeout_s=30)
     assert result.reports == []
     assert seen[0].url.raw_path == b"/v1/devices/a%20b%2Fc/locate"
-    assert json.loads(seen[0].content) == {"timeout_s": 65}
-    assert seen[0].extensions["timeout"]["read"] == 75
+    assert json.loads(seen[0].content) == {"timeout_s": DEFAULT_LOCATE_TIMEOUT_S}
+    assert seen[0].extensions["timeout"]["read"] == DEFAULT_LOCATE_TIMEOUT_S + _LOCATE_HTTP_MARGIN_S
     assert json.loads(seen[1].content) == {"timeout_s": 30}
-    assert seen[1].extensions["timeout"]["read"] == 40
-    assert seen[1].extensions["timeout"]["connect"] == 10.0
+    assert seen[1].extensions["timeout"]["read"] == 30 + _LOCATE_HTTP_MARGIN_S
+    assert seen[1].extensions["timeout"]["connect"] == DEFAULT_REQUEST_TIMEOUT_S

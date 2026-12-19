@@ -14,7 +14,6 @@ from findhub_gateway.settings import GatewaySettings
 
 log = logging.getLogger(__name__)
 
-RESTART_TIMEOUT_S = 30
 RESTART_BACKOFF_START_S = 30
 
 
@@ -131,7 +130,7 @@ class PushWatchdog:
         self._backoff_s = min(self._backoff_s * 2, self._s.push_restart_backoff_max_s)
         log.warning("restarting push channel (attempt %d)", self._restarts)
         try:
-            async with asyncio.timeout(RESTART_TIMEOUT_S):
+            async with asyncio.timeout(self._s.push_restart_timeout_s):
                 await channel.restart()
         except Exception:
             log.exception("push channel restart failed")

@@ -5,7 +5,7 @@ wrapper around httpx with no retries and no caching. Every failure is raised as 
 ``GatewayError`` subclass from ``findhub_contract.errors``.
 """
 
-from typing import Self
+from typing import Final, Self
 from urllib.parse import quote
 
 import httpx
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from findhub_contract.errors import GatewayError, GatewayUnreachable, error_from_problem
 from findhub_contract.models import (
+    DEFAULT_LOCATE_TIMEOUT_S,
     Device,
     DeviceList,
     Health,
@@ -21,8 +22,8 @@ from findhub_contract.models import (
     Problem,
 )
 
-_DEFAULT_LOCATE_TIMEOUT_S = 65
-_LOCATE_HTTP_MARGIN_S = 10
+DEFAULT_REQUEST_TIMEOUT_S: Final = 10.0
+_LOCATE_HTTP_MARGIN_S: Final = 10
 
 
 class GatewayClient:
@@ -36,7 +37,7 @@ class GatewayClient:
         base_url: str,
         *,
         token: str | None = None,
-        request_timeout_s: float = 10.0,
+        request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """Create a client bound to one gateway.
@@ -131,7 +132,7 @@ class GatewayClient:
             GatewayUnreachable: On transport errors, timeouts, or an unparseable body.
             GatewayError: For any other error status, mapped from the problem body.
         """
-        effective = timeout_s or _DEFAULT_LOCATE_TIMEOUT_S
+        effective = timeout_s or DEFAULT_LOCATE_TIMEOUT_S
         body = LocateRequest(timeout_s=effective).model_dump(mode="json")
         read_s = effective + _LOCATE_HTTP_MARGIN_S
         timeout = httpx.Timeout(self._timeout_s, read=max(read_s, self._timeout_s))

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Final
 
-from findhub_contract import AuthState, Health, HealthStatus
+from findhub_contract import UNREACHABLE_CODE, AuthState, Health, HealthStatus, ProblemCode
 
 from findhub_tracker.domain import (
     AuthRequired,
@@ -20,10 +20,15 @@ from findhub_tracker.geo import haversine_m
 
 # Per-device codes that count towards ``locate_fail_threshold``.
 _COUNTED_CODES: Final = frozenset(
-    {"locate_timeout", "upstream_error", "internal_error", "unreachable"}
+    {
+        ProblemCode.LOCATE_TIMEOUT,
+        ProblemCode.UPSTREAM_ERROR,
+        ProblemCode.INTERNAL_ERROR,
+        UNREACHABLE_CODE,
+    }
 )
 # Per-device codes that alert at the first occurrence.
-_IMMEDIATE_CODES: Final = frozenset({"decrypt_failed"})
+_IMMEDIATE_CODES: Final = frozenset({ProblemCode.DECRYPT_FAILED})
 
 
 def movement(

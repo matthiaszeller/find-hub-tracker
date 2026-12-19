@@ -112,7 +112,8 @@ class Device(BaseModel): id: str; name: str; type: str = "unknown"   # free stri
     manufacturer: str | None = None; model: str | None = None; image_url: str | None = None
     paired_at: UtcDateTime | None = None
 class DeviceList(BaseModel): devices: list[Device]
-class LocateRequest(BaseModel): timeout_s: int = Field(default=65, ge=5, le=120)
+DEFAULT_LOCATE_TIMEOUT_S: Final = 65; MIN_LOCATE_TIMEOUT_S: Final = 5; MAX_LOCATE_TIMEOUT_S: Final = 120   # exported
+class LocateRequest(BaseModel): timeout_s: int = Field(default=DEFAULT_LOCATE_TIMEOUT_S, ge=MIN_..., le=MAX_...)
 class LocationReport(BaseModel): observed_at: UtcDateTime; latitude: float | None; longitude: float | None
     altitude_m: float | None = None; accuracy_m: float | None = None
     source: ReportSource; status: ReportStatus; semantic_label: str | None = None
@@ -128,12 +129,14 @@ class Problem(BaseModel): type: str; title: str; status: int; code: str; detail:
 class GatewayError(Exception):   # .code: str, .status: int | None, .title: str, .detail: str | None
 class Unauthorized, DeviceNotFound, InvalidRequest, UpstreamError, AuthRequired, PushUnavailable,
       LocateTimeout, DecryptFailed, InternalError (GatewayError)   # one per ProblemCode
-class GatewayUnreachable(GatewayError)   # code "unreachable": transport error, client timeout, non-problem body
+UNREACHABLE_CODE: Final = "unreachable"   # exported; client-side only, never a ProblemCode
+class GatewayUnreachable(GatewayError)   # code UNREACHABLE_CODE: transport error, client timeout, non-problem body
 def error_from_problem(p: Problem) -> GatewayError      # unknown code -> plain GatewayError
 
 # client.py
+DEFAULT_REQUEST_TIMEOUT_S: Final = 10.0   # exported; locate read timeout = timeout_s + 10 s margin
 class GatewayClient:
-    def __init__(self, base_url: str, *, token: str | None = None, request_timeout_s: float = 10.0,
+    def __init__(self, base_url: str, *, token: str | None = None, request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
                  transport: httpx.AsyncBaseTransport | None = None) -> None
     async def __aenter__(self) -> Self; async def __aexit__(self, *exc: object) -> None; async def aclose(self) -> None
     async def health(self) -> Health                    # parses body on 200 AND 503
@@ -181,7 +184,7 @@ class GatewaySettings(BaseSettings):
     max_concurrent_locates: int = 4                              # MAX_CONCURRENT_LOCATES
     device_cache_ttl_s: float = 300; devices_timeout_s: float = 60   # DEVICE_CACHE_TTL_S, DEVICES_TIMEOUT_S
     push_check_interval_s: float = 15; push_startup_grace_s: float = 60
-    push_nudge_after_s: float = 60; push_restart_after_s: float = 180
+    push_nudge_after_s: float = 60; push_restart_after_s: float = 180; push_restart_timeout_s: float = 30
     push_restart_backoff_max_s: float = 600; push_exit_after_s: float = 900   # PUSH_* (P4)
     log_level: str = "INFO"; fork_log_level: str = "WARNING"     # LOG_LEVEL, FORK_LOG_LEVEL
 
@@ -324,7 +327,7 @@ def compose_health(auth: AuthState, watchdog: PushWatchdog | None, version: str)
   episode clock, then by episode age:
   `>= push_nudge_after_s (60)` -> `channel.nudge()` every check;
   `supervisor_running is False` or `>= push_restart_after_s (180)` -> full
-  `restart()` under `asyncio.timeout(30)`, `restarts += 1`, next full restart not
+  `restart()` under `asyncio.timeout(push_restart_timeout_s)` (30), `restarts += 1`, next full restart not
   before backoff 30 s doubling to `push_restart_backoff_max_s (600)`; a failing restart
   is logged and counts as an attempt;
   `>= push_exit_after_s (900)` -> log ERROR, call `on_give_up()` once.
@@ -713,6 +716,7 @@ class HealthRules:            # state machine, in memory
   `locate_fail_threshold` (edge); `decrypt_failed` alerts at the first occurrence;
   `push_unavailable` and `auth_required` do not count per device. `LocateRecovered` only after
   a `LocateFailing`. Rule state is not persisted; a restart may re-alert once.
+  The code sets are built from `ProblemCode` members and `UNREACHABLE_CODE`, never bare strings.
 
 **Done when.** Table-driven tests for each rule edge, including no duplicate alerts across
 10 failing cycles and the jitter guard.
@@ -790,7 +794,7 @@ fixes, prune count, FK enforced.
 class TrackerSettings(BaseSettings):
     gateway_url: str = "http://gateway:8080/v1"; gateway_token: SecretStr | None = None   # GATEWAY_URL, GATEWAY_TOKEN
     database_url: str = "sqlite:///data/tracker/tracker.db"                            # DATABASE_URL
-    poll_interval_s: float = 300; locate_timeout_s: int = 65; locate_concurrency: int = 2   # POLL_INTERVAL_S, LOCATE_TIMEOUT_S, LOCATE_CONCURRENCY
+    poll_interval_s: float = 300; locate_timeout_s: int = DEFAULT_LOCATE_TIMEOUT_S; locate_concurrency: int = 2   # POLL_INTERVAL_S, LOCATE_TIMEOUT_S, LOCATE_CONCURRENCY
     move_threshold_m: float = 100                                                     # MOVE_THRESHOLD_M
     locate_fail_threshold: int = 3; gateway_down_after_cycles: int = 2                # LOCATE_FAIL_THRESHOLD, GATEWAY_DOWN_AFTER_CYCLES
     retention_days: int = 90                                                          # RETENTION_DAYS

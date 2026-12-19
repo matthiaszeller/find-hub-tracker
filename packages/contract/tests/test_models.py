@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from findhub_contract import (
+    DEFAULT_LOCATE_TIMEOUT_S,
     PROBLEM_STATUS,
     AuthState,
     Device,
@@ -70,7 +71,7 @@ def test_frozen() -> None:
 
 
 def test_locate_request_bounds() -> None:
-    assert LocateRequest().timeout_s == 65
+    assert LocateRequest().timeout_s == DEFAULT_LOCATE_TIMEOUT_S
     for bad in (4, 121):
         with pytest.raises(ValidationError):
             LocateRequest(timeout_s=bad)

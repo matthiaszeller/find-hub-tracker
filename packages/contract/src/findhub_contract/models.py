@@ -14,6 +14,10 @@ from typing import Annotated, Final, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer
 
+DEFAULT_LOCATE_TIMEOUT_S: Final = 65
+MIN_LOCATE_TIMEOUT_S: Final = 5
+MAX_LOCATE_TIMEOUT_S: Final = 120
+
 
 def _require_aware_to_utc(value: datetime) -> datetime:
     """Reject naive datetimes and convert aware ones to UTC.
@@ -184,7 +188,9 @@ class LocateRequest(_Model):
             between 5 and 120.
     """
 
-    timeout_s: int = Field(default=65, ge=5, le=120)
+    timeout_s: int = Field(
+        default=DEFAULT_LOCATE_TIMEOUT_S, ge=MIN_LOCATE_TIMEOUT_S, le=MAX_LOCATE_TIMEOUT_S
+    )
 
 
 class LocationReport(_Model):

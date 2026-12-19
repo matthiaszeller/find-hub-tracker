@@ -1,6 +1,10 @@
 """Exceptions raised by :class:`findhub_contract.client.GatewayClient`."""
 
+from typing import Final
+
 from findhub_contract.models import Problem, ProblemCode
+
+UNREACHABLE_CODE: Final = "unreachable"
 
 
 class GatewayError(Exception):
@@ -93,7 +97,7 @@ class GatewayUnreachable(GatewayError):
             title: Short human-readable summary.
             detail: Optional longer explanation, such as the transport error text.
         """
-        super().__init__("unreachable", title=title, detail=detail)
+        super().__init__(UNREACHABLE_CODE, title=title, detail=detail)
 
 
 _BY_CODE: dict[str, type[GatewayError]] = {

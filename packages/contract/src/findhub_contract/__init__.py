@@ -17,8 +17,9 @@ See docs/rewrite/repo-layout.md for the package layout.
 
 from importlib.metadata import version
 
-from findhub_contract.client import GatewayClient
+from findhub_contract.client import DEFAULT_REQUEST_TIMEOUT_S, GatewayClient
 from findhub_contract.errors import (
+    UNREACHABLE_CODE,
     AuthRequired,
     DecryptFailed,
     DeviceNotFound,
@@ -33,6 +34,9 @@ from findhub_contract.errors import (
     error_from_problem,
 )
 from findhub_contract.models import (
+    DEFAULT_LOCATE_TIMEOUT_S,
+    MAX_LOCATE_TIMEOUT_S,
+    MIN_LOCATE_TIMEOUT_S,
     PROBLEM_STATUS,
     PROBLEM_TYPE_BASE,
     AuthHealth,
@@ -55,8 +59,13 @@ from findhub_contract.models import (
 __version__ = version("findhub-contract")
 
 __all__ = [
+    "DEFAULT_LOCATE_TIMEOUT_S",
+    "DEFAULT_REQUEST_TIMEOUT_S",
+    "MAX_LOCATE_TIMEOUT_S",
+    "MIN_LOCATE_TIMEOUT_S",
     "PROBLEM_STATUS",
     "PROBLEM_TYPE_BASE",
+    "UNREACHABLE_CODE",
     "AuthHealth",
     "AuthRequired",
     "AuthState",
