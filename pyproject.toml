@@ -24,6 +24,7 @@ dev = [
     "ruff>=0.14",
     "mypy>=1.18",
     "pytest>=8.4",
+    "httpx>=0.28",
     "pytest-asyncio>=1.2",
 ]
 

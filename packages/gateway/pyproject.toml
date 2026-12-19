@@ -28,6 +28,9 @@ auth = [
     "undetected-chromedriver>=3.5.5",
 ]
 
+[project.scripts]
+findhub-gateway = "findhub_gateway.server:main"
+
 [build-system]
 requires = ["uv_build>=0.9,<0.15"]
 build-backend = "uv_build"
