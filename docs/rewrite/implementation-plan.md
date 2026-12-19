@@ -69,7 +69,7 @@ next implementer never works from a stale interface.
 | 7  | Google adapter B: FCM channel, locate, error mapping, wiring                                      | implementer | high | 3, 4, 6    | tracker track      |
 | 8  | Host auth CLI `findhub-auth`                                                                      | implementer | high | 6          | 7                  |
 | 9  | Tracker domain + rules (pure)                                                                     | implementer | low  | 1          | gateway track      |
-| 10 | Tracker store (SQLModel)                                                                          | implementer | low  | 9          | 11                 |
+| 10 | Tracker store (SQLAlchemy Core)                                                                   | implementer | low  | 9          | 11                 |
 | 11 | Tracker settings, source, notifier, heartbeat                                                     | implementer | low  | 9          | 10                 |
 | 12 | Tracker service loop                                                                              | implementer | high | 10, 11     | gateway track      |
 | 13 | Tracker CLI                                                                                       | implementer | low  | 12         | gateway track      |
@@ -723,7 +723,7 @@ class HealthRules:            # state machine, in memory
 
 ## P10 — Tracker store
 
-**Goal.** SQLModel schema and a small synchronous store API.
+**Goal.** SQLAlchemy Core schema and a small synchronous store API.
 
 **Files.** `findhub_tracker/{db,store}.py`, `tests/test_store.py`.
 
@@ -732,17 +732,16 @@ class HealthRules:            # state machine, in memory
 ```python
 # db.py
 class UtcDateTime(TypeDecorator[datetime]):   # stores naive UTC; returns aware UTC; rejects naive input
-class DeviceRow(SQLModel, table=True):   __tablename__ = "devices"
-    id: str = Field(primary_key=True); name: str; type: str; manufacturer: str | None; model: str | None
-    first_seen_at: datetime; last_listed_at: datetime                    # sa_type=UtcDateTime
-class FixRow(SQLModel, table=True):      __tablename__ = "fixes"
-    id: int | None = Field(default=None, primary_key=True)
-    device_id: str = Field(foreign_key="devices.id"); observed_at: datetime; received_at: datetime
-    latitude: float | None; longitude: float | None; altitude_m: float | None; accuracy_m: float | None
-    source: str; status: str; semantic_label: str | None; battery_pct: int | None
-    __table_args__ = (UniqueConstraint("device_id", "observed_at", "source", name="uq_fix_device_observed_source"),
-                      Index("ix_fix_device_observed", "device_id", "observed_at"),
-                      Index("ix_fix_observed", "observed_at"))
+metadata = MetaData()
+devices_table = Table("devices", metadata, ...)
+    # id: str PK; name, type: str; manufacturer, model: str | None
+    # first_seen_at, last_listed_at: UtcDateTime   (columns = DeviceInfo fields + first_seen_at)
+fixes_table = Table("fixes", metadata, ...)
+    # id: int PK autoincrement; device_id: str FK devices.id; observed_at, received_at: UtcDateTime
+    # latitude, longitude, altitude_m, accuracy_m: float | None; source, status: str
+    # semantic_label: str | None; battery_pct: int | None   (columns = LocationFix fields + id)
+    # UniqueConstraint("device_id", "observed_at", "source", name="uq_fix_device_observed_source")
+    # Index("ix_fix_device_observed", "device_id", "observed_at"); Index("ix_fix_observed", "observed_at")
 def make_engine(url: str) -> Engine      # sqlite: check_same_thread=False, PRAGMA journal_mode=WAL,
                                          # foreign_keys=ON; creates parent dir for file URLs; create_all
 
@@ -762,7 +761,11 @@ class Store:
 
 **Decisions.** Dedup by `(device_id, observed_at, source)` with `INSERT ... ON CONFLICT DO
 NOTHING` (SQLAlchemy sqlite/postgresql `insert`); within one batch, coordinate-bearing fixes
-win (sorted first). Schema via `create_all`; no Alembic in v1. Old-DB migration out of scope.
+win (sorted first). The domain dataclasses (`LocationFix`, `DeviceInfo`) are the single definition of a fix and a
+device; there are no row classes. The store converts rows generically (`dataclasses.fields` on
+read, `asdict` on write), and a test asserts the table columns match the dataclass fields.
+`upsert_devices` is one `ON CONFLICT DO UPDATE` that sets `first_seen_at` only on insert.
+Schema via `metadata.create_all`; no Alembic in v1. Old-DB migration out of scope.
 Default URL `sqlite:///data/tracker/tracker.db`.
 
 **Done when.** Tests on `sqlite://` (memory, `StaticPool`) and a `tmp_path` file: dedup,

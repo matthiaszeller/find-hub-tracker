@@ -44,14 +44,14 @@ find-hub-tracker/
 │   │   └── tests/
 │   │
 │   └── tracker/              # findhub-tracker · your license · never sees secrets
-│       ├── pyproject.toml    #   deps: findhub-contract, sqlmodel, httpx
+│       ├── pyproject.toml    #   deps: findhub-contract, sqlalchemy, httpx
 │       ├── Dockerfile
 │       ├── src/findhub_tracker/
 │       │   ├── settings.py   #   one typed settings object, built once in cli.py
 │       │   ├── domain.py     #   pure dataclasses: LocationFix, Moved, SourceDown, …
 │       │   ├── source.py     #   LocationSource protocol + GatewaySource (wraps GatewayClient)
-│       │   ├── db.py         #   SQLModel tables + engine/session setup
-│       │   ├── store.py      #   save_fix, last_fix, history, prune; table rows <-> domain types
+│       │   ├── db.py         #   SQLAlchemy Core tables + engine setup
+│       │   ├── store.py      #   save_fixes, last_fix, history, prune; rows <-> domain dataclasses
 │       │   ├── rules.py      #   pure: (prev, cur) -> events; battery rules later
 │       │   ├── notify.py     #   Notifier protocol (push notifications) + LogNotifier; no real backend yet
 │       │   ├── heartbeat.py  #   optional Healthchecks ping after each cycle

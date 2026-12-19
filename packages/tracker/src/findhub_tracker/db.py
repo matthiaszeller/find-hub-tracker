@@ -1,15 +1,28 @@
-"""SQLModel schema and engine setup for the tracker database."""
+"""SQLAlchemy Core schema and engine setup for the tracker database."""
 
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Dialect, Engine, Index, UniqueConstraint, event
+from sqlalchemy import (
+    Column,
+    Dialect,
+    Engine,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    event,
+)
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import DateTime, TypeDecorator
-from sqlmodel import Field, SQLModel, create_engine
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -31,44 +44,39 @@ class UtcDateTime(TypeDecorator[datetime]):
         return value.replace(tzinfo=UTC)
 
 
-class DeviceRow(SQLModel, table=True):
-    """A device as last listed by the gateway."""
+metadata = MetaData()
 
-    __tablename__ = "devices"
+devices_table = Table(
+    "devices",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("name", String, nullable=False),
+    Column("type", String, nullable=False),
+    Column("manufacturer", String, nullable=True),
+    Column("model", String, nullable=True),
+    Column("first_seen_at", UtcDateTime, nullable=False),
+    Column("last_listed_at", UtcDateTime, nullable=False),
+)
 
-    id: str = Field(primary_key=True)
-    name: str
-    type: str
-    manufacturer: str | None = None
-    model: str | None = None
-    first_seen_at: datetime = Field(sa_type=UtcDateTime)
-    last_listed_at: datetime = Field(sa_type=UtcDateTime)
-
-
-class FixRow(SQLModel, table=True):
-    """One stored location observation."""
-
-    __tablename__ = "fixes"
-    __table_args__ = (
-        UniqueConstraint(
-            "device_id", "observed_at", "source", name="uq_fix_device_observed_source"
-        ),
-        Index("ix_fix_device_observed", "device_id", "observed_at"),
-        Index("ix_fix_observed", "observed_at"),
-    )
-
-    id: int | None = Field(default=None, primary_key=True)
-    device_id: str = Field(foreign_key="devices.id")
-    observed_at: datetime = Field(sa_type=UtcDateTime)
-    received_at: datetime = Field(sa_type=UtcDateTime)
-    latitude: float | None = None
-    longitude: float | None = None
-    altitude_m: float | None = None
-    accuracy_m: float | None = None
-    source: str
-    status: str
-    semantic_label: str | None = None
-    battery_pct: int | None = None
+fixes_table = Table(
+    "fixes",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("device_id", String, ForeignKey("devices.id"), nullable=False),
+    Column("observed_at", UtcDateTime, nullable=False),
+    Column("received_at", UtcDateTime, nullable=False),
+    Column("latitude", Float, nullable=True),
+    Column("longitude", Float, nullable=True),
+    Column("altitude_m", Float, nullable=True),
+    Column("accuracy_m", Float, nullable=True),
+    Column("source", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("semantic_label", String, nullable=True),
+    Column("battery_pct", Integer, nullable=True),
+    UniqueConstraint("device_id", "observed_at", "source", name="uq_fix_device_observed_source"),
+    Index("ix_fix_device_observed", "device_id", "observed_at"),
+    Index("ix_fix_observed", "observed_at"),
+)
 
 
 def make_engine(url: str) -> Engine:
@@ -101,5 +109,5 @@ def make_engine(url: str) -> Engine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
 
-    SQLModel.metadata.create_all(engine)
+    metadata.create_all(engine)
     return engine

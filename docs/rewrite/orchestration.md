@@ -12,7 +12,7 @@
 
 1. **Opus writes `docs/rewrite/implementation-plan.md`.** Each phase states:
    files touched · interfaces to respect · explicit "done when" check · out of scope.
-   Hard calls (FCM watchdog, error mapping, SQLModel tables, which fork/GFMT
+   Hard calls (FCM watchdog, error mapping, database tables, which fork/GFMT
    files to vendor) are decided here, not left to Sonnet.
 2. **For each phase**, Opus delegates to `implementer` (fresh context), then
    reviews the diff. Commit after each phase.

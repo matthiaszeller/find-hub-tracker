@@ -1,14 +1,14 @@
 """Store tests on in-memory and file SQLite."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError, StatementError
-from sqlmodel import Session
 
-from findhub_tracker.db import FixRow
+from findhub_tracker.db import devices_table, fixes_table
 from findhub_tracker.domain import DeviceInfo, LocationFix
 from findhub_tracker.store import Store
 
@@ -63,6 +63,11 @@ def test_upsert_devices_updates(store: Store) -> None:
     assert d1.manufacturer is None
     assert d1.last_listed_at == later
     assert len(store.devices()) == 2
+    with store._engine.connect() as conn:
+        first_seen = conn.execute(
+            select(devices_table.c.first_seen_at).where(devices_table.c.id == "d1")
+        ).scalar_one()
+    assert first_seen == dev("d1").last_listed_at
 
 
 def test_dedup_and_round_trip(store: Store) -> None:
@@ -117,7 +122,16 @@ def test_naive_datetime_rejected(store: Store) -> None:
 def test_foreign_key_enforced(store: Store) -> None:
     with pytest.raises(IntegrityError):
         store.save_fixes([fix(0, device_id="ghost")])
-    with Session(store._engine) as s:
-        s.add(FixRow(device_id="ghost", observed_at=T0, received_at=T0, source="s", status="ok"))
-        with pytest.raises(IntegrityError):
-            s.commit()
+    with store._engine.begin() as conn, pytest.raises(IntegrityError):
+        conn.execute(
+            insert(fixes_table).values(
+                device_id="ghost", observed_at=T0, received_at=T0, source="s", status="ok"
+            )
+        )
+
+
+def test_tables_match_domain_types() -> None:
+    fix_cols = {c.name for c in fixes_table.columns}
+    assert fix_cols == {f.name for f in fields(LocationFix)} | {"id"}
+    dev_cols = {c.name for c in devices_table.columns}
+    assert dev_cols == {f.name for f in fields(DeviceInfo)} | {"first_seen_at"}

@@ -1,32 +1,27 @@
 """Synchronous persistence API; the service calls it via ``asyncio.to_thread``."""
 
+import dataclasses
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Engine, delete, func
+from sqlalchemy import Engine, RowMapping, Table, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlmodel import Session, col, select
 
-from findhub_tracker.db import DeviceRow, FixRow, make_engine
+from findhub_tracker.db import devices_table, fixes_table, make_engine
 from findhub_tracker.domain import DeviceInfo, LocationFix
 
+_FIX_FIELDS = tuple(f.name for f in dataclasses.fields(LocationFix))
+_DEVICE_FIELDS = tuple(f.name for f in dataclasses.fields(DeviceInfo))
 
-def _to_fix(r: FixRow) -> LocationFix:
-    return LocationFix(
-        device_id=r.device_id,
-        observed_at=r.observed_at,
-        received_at=r.received_at,
-        latitude=r.latitude,
-        longitude=r.longitude,
-        altitude_m=r.altitude_m,
-        accuracy_m=r.accuracy_m,
-        source=r.source,
-        status=r.status,
-        semantic_label=r.semantic_label,
-        battery_pct=r.battery_pct,
-    )
+
+def _to_fix(row: RowMapping) -> LocationFix:
+    return LocationFix(**{k: row[k] for k in _FIX_FIELDS})
+
+
+def _to_device(row: RowMapping) -> DeviceInfo:
+    return DeviceInfo(**{k: row[k] for k in _DEVICE_FIELDS})
 
 
 class Store:
@@ -40,45 +35,28 @@ class Store:
         """Build a store (and schema) for a database URL."""
         return cls(make_engine(url))
 
-    def _insert(self, table: Any) -> Any:
+    def _insert(self, table: Table) -> Any:
         if self._engine.dialect.name == "postgresql":
             return pg_insert(table)
         return sqlite_insert(table)
 
     def upsert_devices(self, devices: Sequence[DeviceInfo]) -> None:
         """Insert new devices or refresh name/type/model and ``last_listed_at``."""
-        with Session(self._engine) as s:
+        with self._engine.begin() as conn:
             for d in devices:
-                row = s.get(DeviceRow, d.id)
-                if row is None:
-                    s.add(
-                        DeviceRow(
-                            id=d.id,
-                            name=d.name,
-                            type=d.type,
-                            manufacturer=d.manufacturer,
-                            model=d.model,
-                            first_seen_at=d.last_listed_at,
-                            last_listed_at=d.last_listed_at,
-                        )
-                    )
-                else:
-                    row.name = d.name
-                    row.type = d.type
-                    row.manufacturer = d.manufacturer
-                    row.model = d.model
-                    row.last_listed_at = d.last_listed_at
-                    s.add(row)
-            s.commit()
+                values = dataclasses.asdict(d)
+                stmt = self._insert(devices_table).values(**values, first_seen_at=d.last_listed_at)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["id"],
+                    set_={k: v for k, v in values.items() if k != "id"},
+                )
+                conn.execute(stmt)
 
     def devices(self) -> list[DeviceInfo]:
         """All known devices, ordered by id."""
-        with Session(self._engine) as s:
-            rows = s.exec(select(DeviceRow).order_by(col(DeviceRow.id))).all()
-            return [
-                DeviceInfo(r.id, r.name, r.type, r.manufacturer, r.model, r.last_listed_at)
-                for r in rows
-            ]
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(devices_table).order_by(devices_table.c.id)).mappings()
+            return [_to_device(r) for r in rows]
 
     def save_fixes(self, fixes: Sequence[LocationFix]) -> int:
         """Store fixes, ignoring duplicates of ``(device_id, observed_at, source)``.
@@ -90,37 +68,25 @@ class Store:
         """
         ordered = sorted(fixes, key=lambda f: not f.has_coordinates)  # stable
         inserted = 0
-        with Session(self._engine) as s:
+        with self._engine.begin() as conn:
             for f in ordered:
                 stmt = (
-                    self._insert(FixRow.__table__)  # type: ignore[attr-defined]
-                    .values(
-                        device_id=f.device_id,
-                        observed_at=f.observed_at,
-                        received_at=f.received_at,
-                        latitude=f.latitude,
-                        longitude=f.longitude,
-                        altitude_m=f.altitude_m,
-                        accuracy_m=f.accuracy_m,
-                        source=f.source,
-                        status=f.status,
-                        semantic_label=f.semantic_label,
-                        battery_pct=f.battery_pct,
-                    )
+                    self._insert(fixes_table)
+                    .values(**dataclasses.asdict(f))
                     .on_conflict_do_nothing(index_elements=["device_id", "observed_at", "source"])
                 )
-                inserted += max(s.execute(stmt).rowcount, 0)  # type: ignore[attr-defined]
-            s.commit()
+                inserted += max(conn.execute(stmt).rowcount, 0)
         return inserted
 
     def last_fix(self, device_id: str, *, with_coordinates: bool = False) -> LocationFix | None:
         """Newest fix of a device by ``observed_at``, optionally only ones with coordinates."""
-        stmt = select(FixRow).where(FixRow.device_id == device_id)
+        c = fixes_table.c
+        stmt = select(fixes_table).where(c.device_id == device_id)
         if with_coordinates:
-            stmt = stmt.where(col(FixRow.latitude).is_not(None), col(FixRow.longitude).is_not(None))
-        stmt = stmt.order_by(col(FixRow.observed_at).desc(), col(FixRow.id).desc()).limit(1)
-        with Session(self._engine) as s:
-            row = s.exec(stmt).first()
+            stmt = stmt.where(c.latitude.is_not(None), c.longitude.is_not(None))
+        stmt = stmt.order_by(c.observed_at.desc(), c.id.desc()).limit(1)
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
             return _to_fix(row) if row else None
 
     def history(
@@ -132,30 +98,29 @@ class Store:
         limit: int | None = None,
     ) -> list[LocationFix]:
         """Fixes newest first; ``since`` is inclusive, ``until`` exclusive."""
-        stmt = select(FixRow)
+        c = fixes_table.c
+        stmt = select(fixes_table)
         if device_id is not None:
-            stmt = stmt.where(FixRow.device_id == device_id)
+            stmt = stmt.where(c.device_id == device_id)
         if since is not None:
-            stmt = stmt.where(FixRow.observed_at >= since)
+            stmt = stmt.where(c.observed_at >= since)
         if until is not None:
-            stmt = stmt.where(FixRow.observed_at < until)
-        stmt = stmt.order_by(col(FixRow.observed_at).desc(), col(FixRow.id).desc())
+            stmt = stmt.where(c.observed_at < until)
+        stmt = stmt.order_by(c.observed_at.desc(), c.id.desc())
         if limit is not None:
             stmt = stmt.limit(limit)
-        with Session(self._engine) as s:
-            return [_to_fix(r) for r in s.exec(stmt).all()]
+        with self._engine.connect() as conn:
+            return [_to_fix(r) for r in conn.execute(stmt).mappings()]
 
     def fix_counts(self) -> dict[str, int]:
         """Number of stored fixes per device id."""
-        with Session(self._engine) as s:
-            rows = s.exec(
-                select(FixRow.device_id, func.count()).group_by(col(FixRow.device_id))
-            ).all()
+        c = fixes_table.c
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(c.device_id, func.count()).group_by(c.device_id)).all()
             return {d: int(n) for d, n in rows}
 
     def prune(self, older_than: datetime) -> int:
         """Delete fixes observed before ``older_than``; returns the number deleted."""
-        with Session(self._engine) as s:
-            res = s.execute(delete(FixRow).where(col(FixRow.observed_at) < older_than))
-            s.commit()
-            return max(res.rowcount, 0)  # type: ignore[attr-defined]
+        with self._engine.begin() as conn:
+            res = conn.execute(delete(fixes_table).where(fixes_table.c.observed_at < older_than))
+            return max(res.rowcount, 0)
