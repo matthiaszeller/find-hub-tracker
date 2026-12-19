@@ -78,7 +78,7 @@ next implementer never works from a stale interface.
 Two tracks after P1: gateway (2→3/4, 5→6→7/8) and tracker (9→10/11→12→13).
 
 **Status.** Done: P0; P1 (`bb0c213`); P5 (`ffc8ff2`); P9 (`873e4c8`); P2 (`6108ed7`); P6 (`3175c2c`); P10 (`d996629`); P11 (`5d53498`); P4 (`58922e2`);
-P3 (`6267c1c`); P12 (`70fdec8`); P8 (`3dfae0e`); P7 (`deed58d`). Next: P13, then P14.
+P3 (`6267c1c`); P12 (`70fdec8`); P8 (`3dfae0e`); P7 (`deed58d`); P13 (commit "phase 13: tracker CLI"). Next: P14.
 
 ---
 
