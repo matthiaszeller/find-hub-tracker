@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from findhub_contract import (
@@ -15,6 +15,8 @@ from findhub_contract import (
     DeviceList,
     Health,
     HealthStatus,
+    LocateRequest,
+    LocateResult,
     ProblemCode,
 )
 
@@ -23,6 +25,7 @@ from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
 from findhub_gateway.errors import GatewayError, problem_response
 from findhub_gateway.health import compose_health
+from findhub_gateway.locate import LocateService
 from findhub_gateway.push import PushWatchdog
 from findhub_gateway.settings import GatewaySettings
 
@@ -41,6 +44,12 @@ def create_app(
     watchdog = PushWatchdog(backend.push_channel, settings, on_give_up=on_give_up)
     catalog = DeviceCatalog(
         backend, ttl_s=settings.device_cache_ttl_s, timeout_s=settings.devices_timeout_s
+    )
+    locator = LocateService(
+        backend,
+        catalog,
+        max_concurrent=settings.max_concurrent_locates,
+        push_ready=lambda: (ch := backend.push_channel()) is not None and ch.snapshot().healthy,
     )
 
     @asynccontextmanager
@@ -105,9 +114,11 @@ def create_app(
             raise GatewayError(ProblemCode.AUTH_REQUIRED, "Run findhub-auth on the host")
         return DeviceList(devices=await catalog.list(refresh=refresh))
 
-    @private.post("/devices/{device_id}/locate")
-    async def locate(device_id: str) -> Response:
-        raise GatewayError(ProblemCode.INTERNAL_ERROR, "not implemented")
+    @private.post("/devices/{device_id}/locate", response_model=LocateResult)
+    async def locate(
+        device_id: str, body: Annotated[LocateRequest | None, Body()] = None
+    ) -> LocateResult:
+        return await locator.locate(device_id, (body or LocateRequest()).timeout_s)
 
     app.include_router(public)
     app.include_router(private)

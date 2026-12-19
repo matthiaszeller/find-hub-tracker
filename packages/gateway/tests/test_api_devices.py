@@ -57,12 +57,6 @@ async def test_unexpected_exception_is_500_problem(fake: FakeGoogle) -> None:
     assert "secret internals" not in r.text
 
 
-async def test_locate_not_implemented(client: AsyncClient) -> None:
-    r = await client.post("/v1/devices/d1/locate")
-    assert r.status_code == 500
-    assert r.json()["code"] == "internal_error"
-
-
 async def test_health_ok_and_down(client: AsyncClient, fake: FakeGoogle) -> None:
     r = await client.get("/v1/health")
     assert r.status_code == 200

@@ -1,0 +1,98 @@
+"""Locate orchestration: coalescing, concurrency cap and per-caller deadlines."""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from findhub_contract import AuthState, Device, LocateResult, LocationReport, ProblemCode
+
+from findhub_gateway.backend import Backend
+from findhub_gateway.devices import DeviceCatalog
+from findhub_gateway.errors import GatewayError
+
+log = logging.getLogger(__name__)
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _normalise(reports: list[LocationReport]) -> list[LocationReport]:
+    unique: list[LocationReport] = []
+    for report in reports:
+        if report not in unique:
+            unique.append(report)
+    return sorted(unique, key=lambda r: r.observed_at, reverse=True)
+
+
+def _timeout_error(timeout_s: int) -> GatewayError:
+    return GatewayError(
+        ProblemCode.LOCATE_TIMEOUT,
+        "Google accepted the request but no push arrived.",
+        title=f"No location reply within {timeout_s} s",
+    )
+
+
+class LocateService:
+    """Runs locates with one in-flight call per device and a global concurrency cap."""
+
+    def __init__(
+        self,
+        backend: Backend,
+        catalog: DeviceCatalog,
+        *,
+        max_concurrent: int,
+        push_ready: Callable[[], bool],
+        now: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._backend = backend
+        self._catalog = catalog
+        self._push_ready = push_ready
+        self._now = now
+        self._sem = asyncio.Semaphore(max_concurrent)
+        self._inflight: dict[str, asyncio.Task[list[LocationReport]]] = {}
+
+    def in_flight(self) -> int:
+        return len(self._inflight)
+
+    async def locate(self, device_id: str, timeout_s: int) -> LocateResult:
+        requested_at = self._now()
+        if self._backend.auth_state() is not AuthState.OK:
+            raise GatewayError(ProblemCode.AUTH_REQUIRED, "Run findhub-auth on the host")
+        device = await self._catalog.get(device_id)
+        if not self._push_ready():
+            raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")
+
+        loop = asyncio.get_running_loop()
+        task = self._inflight.get(device.id)
+        if task is None:
+            task = asyncio.create_task(self._run(device, loop.time() + timeout_s, timeout_s))
+            self._inflight[device.id] = task
+            key = device.id
+            task.add_done_callback(lambda t: self._finished(key, t))
+        try:
+            async with asyncio.timeout(timeout_s):
+                reports = await asyncio.shield(task)
+        except TimeoutError:
+            raise _timeout_error(timeout_s) from None
+        return LocateResult(
+            device_id=device.id,
+            requested_at=requested_at,
+            completed_at=self._now(),
+            reports=_normalise(reports),
+        )
+
+    def _finished(self, key: str, task: asyncio.Task[list[LocationReport]]) -> None:
+        if self._inflight.get(key) is task:
+            del self._inflight[key]
+        exc = None if task.cancelled() else task.exception()
+        if exc is not None and not isinstance(exc, GatewayError):
+            log.error("locate failed", exc_info=exc)
+
+    async def _run(self, device: Device, deadline: float, timeout_s: int) -> list[LocationReport]:
+        try:
+            async with asyncio.timeout_at(deadline), self._sem:
+                return await self._backend.locate(device.id, device.name)
+        except TimeoutError:
+            raise _timeout_error(timeout_s) from None
