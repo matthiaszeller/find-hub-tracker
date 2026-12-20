@@ -185,6 +185,11 @@ only commented ignores, no test changed except imports and location.
 - `DATABASE_URL`: `sqlite://` URLs are accepted and turned into `sqlite+aiosqlite://`; any other
   scheme fails at startup. The engine is disposed on exit.
 - Dependencies: `sqlmodel`, `aiosqlite` added; Core table definitions removed.
+- `domain/` may not reach the gateway client or the async engine. import-linter can't forbid
+  submodules of external packages (R06 review), so `domain/ruff.toml` bans
+  `findhub_contract.client`, `findhub_contract.GatewayClient` and `sqlalchemy.ext.asyncio` with
+  ruff TID251. A nested banned-api table replaces the parent's, so it repeats the
+  `findhub_gateway` ban.
 
 **Behaviour changes** read-only commands on a missing database; non-SQLite URL rejected; a cycle
 that fails after locating stores none of its fixes. Everything else (CLI output, notifications,
@@ -206,7 +211,10 @@ receive collaborators, never build them. `notify.py` is split per the layout (no
 content in `domain/`, `LogNotifier` in `adapters/`, the `Notifier` Protocol in `services/ports.py`
 documented as the seam for a second notifier). The heartbeat is a function or a small class with
 state, per rubric §2. The CLI is async throughout; formatting lives in one place
-(`app/commands.py`). **Behaviour changes** none: CLI output tests pass unchanged.
+(`app/commands.py`), and commands get their client from wiring rather than importing a token
+helper. Every logger uses `__name__` (`LogNotifier` and the heartbeat still use fixed names).
+**Behaviour changes** logger names of the notifier and heartbeat (the `%(name)s` in log lines);
+otherwise none: CLI output tests pass unchanged.
 
 ---
 
@@ -263,4 +271,6 @@ unchanged. **Done when** also: the owner runs `findhub-auth --check` and, once, 
 `make stats` into `docs/refactor/after.md` and a short before/after comparison in
 `baseline.md`; no ruff or import-linter ignores left; `docs/arch/*.md` and
 `docs/rewrite/repo-layout.md` updated (or the latter replaced by `docs/arch/`); README checked;
+each subpackage's `__init__.py` exports its public names (rubric §1), unless that adds a
+pass-through layer the reviewer rejects;
 lessons section in `docs/orchestration.md`; owner tags `refactor-v2` on `main`.
