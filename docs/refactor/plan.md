@@ -230,7 +230,7 @@ state, per rubric §2. The CLI is async throughout; formatting lives in one plac
 helper. Every logger uses `__name__` (`LogNotifier` and the heartbeat still use fixed names).
 Tracker tests import their fakes relatively (`from .fakes import ...`, as the gateway's do since
 R10) and the `sys.path` insert in `tests/conftest.py` goes. **Behaviour changes** logger names of
-the notifier and heartbeat (the `%(name)s` in log lines);
+the notifier, the heartbeat and the cycle summary (`services.cycle_report`; the `%(name)s` in log lines);
 otherwise none: CLI output tests pass unchanged.
 
 ---
