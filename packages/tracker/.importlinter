@@ -10,9 +10,6 @@ layers =
     findhub_tracker.services
     findhub_tracker.persistence | findhub_tracker.adapters
     findhub_tracker.domain
-# R09 hands settings values to the services.
-ignored_imports =
-    findhub_tracker.services.service -> findhub_tracker.app.settings
 
 [importlinter:contract:domain-pure]
 # import-linter cannot forbid submodules of external packages, so findhub_contract.client,
@@ -34,9 +31,6 @@ source_modules =
     findhub_tracker.adapters
     findhub_tracker.domain
 forbidden_modules = findhub_tracker.app.settings
-# R09 passes plain values to the services instead.
-ignored_imports =
-    findhub_tracker.services.service -> findhub_tracker.app.settings
 
 [importlinter:contract:no-gateway]
 name = The tracker never imports the gateway (GPL boundary)

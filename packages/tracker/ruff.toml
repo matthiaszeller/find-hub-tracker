@@ -14,8 +14,3 @@ max-args = 5
 
 [lint.per-file-ignores]
 "**/tests/**" = ["T20"]
-# R08 rewrites TrackerService and this test's Env (Env.__init__ has too many arguments).
-"tests/services/test_service.py" = ["PLR0913"]
-# TrackerService.__init__ (6 args) and run_cycle (C901, PLR0915): R08 splits the service into
-# PollCycle, scheduler and retention and removes this ignore.
-"src/findhub_tracker/services/service.py" = ["C901", "PLR0913", "PLR0915"]

@@ -65,13 +65,35 @@ def locate_policy(code: str) -> LocatePolicy:
     return LOCATE_POLICY.get(code, LocatePolicy.COUNT)
 
 
-def locatable(health: Health | None) -> bool:
-    """Whether a health answer allows locating: present, auth ok, gateway not down/degraded."""
+def is_locatable(health: Health | None) -> bool:
+    """Whether a health answer allows locating: auth ok and the gateway not down or degraded.
+
+    ``unknown`` status is locatable (the gateway has not judged itself yet, so try) but not
+    healthy: it must not tell the heartbeat that all is well.
+    """
     return (
         health is not None
         and health.auth.state is AuthState.OK
         and health.status not in (HealthStatus.DOWN, HealthStatus.DEGRADED)
     )
+
+
+def is_healthy(health: Health | None) -> bool:
+    """Whether the gateway reports itself fully fine: status ok and auth ok."""
+    return (
+        health is not None
+        and health.status is HealthStatus.OK
+        and health.auth.state is AuthState.OK
+    )
+
+
+def skip_reason(health: Health | None) -> str:
+    """Why this health answer means the cycle cannot locate (see ``is_locatable``)."""
+    if health is None:
+        return "gateway unreachable"
+    if health.auth.state is not AuthState.OK:
+        return f"auth {health.auth.state.value}"
+    return f"gateway {health.status.value}"
 
 
 class HealthRules:
@@ -92,7 +114,6 @@ class HealthRules:
         self._fail_threshold = locate_fail_threshold
         self._down_after = gateway_down_after_cycles
         self._auth_required = False
-        self._unhealthy_now = False
         self._unhealthy_cycles = 0
         self._down_since: datetime | None = None
         self._gateway_down = False
@@ -115,11 +136,10 @@ class HealthRules:
         """
         events: list[DomainEvent] = []
         if health is None:
-            self._unhealthy(at, "gateway unreachable", events)
+            self._unhealthy(at, skip_reason(health), events)
             return events
 
         if health.auth.state is not AuthState.OK:
-            self._unhealthy_now = False
             self._unhealthy_cycles = 0
             if not self._auth_required:
                 self._auth_required = True
@@ -130,14 +150,13 @@ class HealthRules:
             self._auth_required = False
             events.append(AuthRestored(at=at))
 
-        if not locatable(health):
-            self._unhealthy(at, f"gateway {health.status.value}", events)
+        if not is_locatable(health):
+            self._unhealthy(at, skip_reason(health), events)
             return events
         if devices_error is not None:
             self._unhealthy(at, f"device list failed ({devices_error})", events)
             return events
 
-        self._unhealthy_now = False
         self._unhealthy_cycles = 0
         if self._gateway_down:
             assert self._down_since is not None
@@ -147,7 +166,6 @@ class HealthRules:
         return events
 
     def _unhealthy(self, at: datetime, reason: str, events: list[DomainEvent]) -> None:
-        self._unhealthy_now = True
         self._unhealthy_cycles += 1
         if self._unhealthy_cycles == 1 and not self._gateway_down:
             self._down_since = at
@@ -201,7 +219,3 @@ class HealthRules:
                 )
             ]
         return []
-
-    def should_locate(self) -> bool:
-        """Whether locating makes sense this cycle (auth ok and gateway healthy)."""
-        return not self._auth_required and not self._unhealthy_now

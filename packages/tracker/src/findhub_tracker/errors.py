@@ -11,3 +11,7 @@ class DatabaseMissing(TrackerError):
 
 class UnsupportedDatabaseUrl(TrackerError):
     """``DATABASE_URL`` is not a SQLite URL."""
+
+
+class NotificationFailed(Exception):
+    """A notifier could not deliver a notification; the cycle logs it and carries on."""

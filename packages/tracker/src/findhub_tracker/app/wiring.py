@@ -9,14 +9,17 @@ from findhub_contract import GatewayClient
 from findhub_tracker.adapters.heartbeat import Heartbeat
 from findhub_tracker.adapters.log_notifier import LogNotifier
 from findhub_tracker.app.settings import TrackerSettings
+from findhub_tracker.domain.health import HealthRules
 from findhub_tracker.persistence.database import (
     SessionFactory,
     create_engine,
     create_schema,
     create_session_factory,
 )
+from findhub_tracker.services.poll_cycle import PollCycle
 from findhub_tracker.services.ports import Notifier
-from findhub_tracker.services.service import TrackerService
+from findhub_tracker.services.retention import Retention
+from findhub_tracker.services.scheduler import Scheduler
 
 
 def build_notifier(settings: TrackerSettings) -> Notifier:
@@ -56,11 +59,24 @@ async def _serve(settings: TrackerSettings, sessions: SessionFactory) -> None:
         heartbeat = (
             Heartbeat(settings.healthchecks_url, http) if settings.healthchecks_url else None
         )
-        service = TrackerService(
+        cycle = PollCycle(
             client=gateway,
             sessions=sessions,
             notifier=build_notifier(settings),
             heartbeat=heartbeat,
-            settings=settings,
+            rules=HealthRules(
+                locate_fail_threshold=settings.locate_fail_threshold,
+                gateway_down_after_cycles=settings.gateway_down_after_cycles,
+            ),
+            retention=Retention(sessions, settings.retention_days),
+            locate_concurrency=settings.locate_concurrency,
+            move_threshold_m=settings.move_threshold_m,
         )
-        await service.run_forever(stop)
+        scheduler = Scheduler(
+            cycle=cycle,
+            client=gateway,
+            heartbeat=heartbeat,
+            poll_interval_s=settings.poll_interval_s,
+            retry_interval_s=settings.retry_interval_s,
+        )
+        await scheduler.run_forever(stop)

@@ -11,7 +11,14 @@ from findhub_tracker.domain.events import (
     LocateFailing,
     LocateRecovered,
 )
-from findhub_tracker.domain.health import HealthRules, LocatePolicy, locatable, locate_policy
+from findhub_tracker.domain.health import (
+    HealthRules,
+    LocatePolicy,
+    is_healthy,
+    is_locatable,
+    locate_policy,
+    skip_reason,
+)
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -40,14 +47,12 @@ def t(n: int):
 def test_gateway_down_after_two_cycles_once(bad) -> None:
     r = HealthRules()
     assert r.on_cycle_health(bad, t(0)) == []
-    assert not r.should_locate()
     ev = r.on_cycle_health(bad, t(1))
     assert len(ev) == 1 and isinstance(ev[0], GatewayDown)
     for i in range(2, 12):
         assert r.on_cycle_health(bad, t(i)) == []
     rec = r.on_cycle_health(OK, t(20))
     assert rec == [GatewayRecovered(at=t(20), down_since=t(0))]
-    assert r.should_locate()
     assert r.on_cycle_health(OK, t(21)) == []
 
 
@@ -70,11 +75,9 @@ def test_auth_edge_and_no_gateway_down() -> None:
     r = HealthRules()
     first = r.on_cycle_health(NOAUTH, t(0))
     assert first == [GatewayAuthRequired(at=t(0), state="revoked")]
-    assert not r.should_locate()
     for i in range(1, 11):
         assert r.on_cycle_health(NOAUTH, t(i)) == []  # no duplicates, never GatewayDown
     assert r.on_cycle_health(OK, t(11)) == [AuthRestored(at=t(11))]
-    assert r.should_locate()
 
 
 def test_auth_restored_but_still_degraded() -> None:
@@ -82,11 +85,6 @@ def test_auth_restored_but_still_degraded() -> None:
     r.on_cycle_health(NOAUTH, t(0))
     ev = r.on_cycle_health(DEGRADED, t(1))
     assert ev == [AuthRestored(at=t(1))]
-    assert not r.should_locate()
-
-
-def test_should_locate_initially_true() -> None:
-    assert HealthRules().should_locate()
 
 
 @pytest.mark.parametrize(
@@ -150,13 +148,11 @@ def test_devices_error_counts_towards_gateway_down_then_recovers() -> None:
     r = HealthRules()
     ok = make_health()
     assert r.on_cycle_health(ok, t(0), devices_error="upstream_error") == []
-    assert not r.should_locate()
     events = r.on_cycle_health(ok, t(1), devices_error="upstream_error")
     assert [type(e) for e in events] == [GatewayDown]
     assert r.on_cycle_health(ok, t(2), devices_error="upstream_error") == []
     events = r.on_cycle_health(ok, t(3))
     assert [type(e) for e in events] == [GatewayRecovered]
-    assert r.should_locate()
 
 
 def test_devices_error_while_auth_restored_still_emits_auth_restored() -> None:
@@ -166,11 +162,11 @@ def test_devices_error_while_auth_restored_still_emits_auth_restored() -> None:
     assert [type(e) for e in events] == [AuthRestored]
 
 
-def test_locatable() -> None:
-    assert locatable(make_health())
-    assert not locatable(None)
-    assert not locatable(make_health(HealthStatus.DEGRADED))
-    assert not locatable(make_health(auth=AuthState.REVOKED))
+def test_is_locatable() -> None:
+    assert is_locatable(make_health())
+    assert not is_locatable(None)
+    assert not is_locatable(make_health(HealthStatus.DEGRADED))
+    assert not is_locatable(make_health(auth=AuthState.REVOKED))
 
 
 # The locate error policy: every ProblemCode, the client-side code, and an unknown code.
@@ -207,3 +203,29 @@ def test_locate_policy_rows(code: str, policy: LocatePolicy) -> None:
             assert [e.consecutive for e in events if isinstance(e, LocateFailing)] == [1]
         case _:
             assert [e.consecutive for e in events if isinstance(e, LocateFailing)] == [3]
+
+
+def test_unknown_status_is_locatable_but_not_healthy() -> None:
+    unknown = make_health(HealthStatus.UNKNOWN)
+    assert is_locatable(unknown)
+    assert not is_healthy(unknown)
+
+
+def test_is_healthy() -> None:
+    assert is_healthy(OK)
+    assert not is_healthy(None)
+    assert not is_healthy(DEGRADED)
+    assert not is_healthy(NOAUTH)
+
+
+@pytest.mark.parametrize(
+    ("health", "reason"),
+    [
+        (None, "gateway unreachable"),
+        (NOAUTH, "auth revoked"),
+        (DEGRADED, "gateway degraded"),
+        (DOWN, "gateway down"),
+    ],
+)
+def test_skip_reason(health: Health | None, reason: str) -> None:
+    assert skip_reason(health) == reason

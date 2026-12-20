@@ -1,5 +1,6 @@
 """Shared test doubles: scripted gateway, recording notifier, fixed clock."""
 
+from dataclasses import KW_ONLY, dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -16,12 +17,25 @@ from findhub_contract import (
     Health,
     HealthStatus,
     LocateResult,
+    LocationReport,
     Problem,
     PushHealth,
+    ReportSource,
+    ReportStatus,
 )
+from sqlalchemy.exc import OperationalError
 
 from findhub_tracker.adapters.heartbeat import Heartbeat
+from findhub_tracker.app.settings import TrackerSettings
+from findhub_tracker.domain.health import HealthRules
+from findhub_tracker.domain.models import LocationFix
 from findhub_tracker.domain.notifications import Notification
+from findhub_tracker.errors import NotificationFailed
+from findhub_tracker.persistence import queries
+from findhub_tracker.persistence.database import SessionFactory
+from findhub_tracker.services.poll_cycle import PollCycle
+from findhub_tracker.services.retention import Retention
+from findhub_tracker.services.scheduler import Scheduler
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -147,7 +161,7 @@ class RecordingNotifier:
     async def send(self, n: Notification) -> None:
         self.sent.append(n)
         if self.fail:
-            raise RuntimeError("notifier failed")
+            raise NotificationFailed("notifier failed")
 
 
 class RecordingHeartbeat(Heartbeat):
@@ -159,3 +173,83 @@ class RecordingHeartbeat(Heartbeat):
 
     async def ping(self, *, ok: bool) -> None:
         self.pings.append(ok)
+
+
+DEV = Device(id="d1", name="Phone")
+
+
+def report(minutes: int = 0, lat: float = 50.0) -> LocationReport:
+    """A location report ``minutes`` after ``T0``."""
+    return LocationReport(
+        observed_at=T0 + timedelta(minutes=minutes),
+        latitude=lat,
+        longitude=8.0,
+        accuracy_m=5.0,
+        source=ReportSource.OWN,
+        status=ReportStatus.LAST_KNOWN,
+    )
+
+
+def result(*reports: LocationReport) -> LocateResult:
+    """A locate answer for ``DEV``."""
+    return LocateResult(device_id="d1", requested_at=T0, completed_at=T0, reports=list(reports))
+
+
+def gateway_with(*scripted: LocateResult | Exception, **kw: object) -> FakeGateway:
+    """A gateway listing ``DEV`` once, whose locates answer with ``scripted`` in turn."""
+    return FakeGateway(devices=[[DEV]], locate_results={"d1": list(scripted)}, **kw)  # type: ignore[arg-type]
+
+
+def database_error() -> OperationalError:
+    """What SQLAlchemy raises when the database fails."""
+    return OperationalError("INSERT", {}, Exception("disk I/O error"))
+
+
+@dataclass
+class Env:
+    """A poll cycle and scheduler on a fake gateway, a recording notifier and a fixed clock."""
+
+    gateway: FakeGateway
+    sessions: SessionFactory
+    _: KW_ONLY
+    notifier: RecordingNotifier = field(default_factory=RecordingNotifier)
+    heartbeat: Heartbeat | None = None
+    poll_interval_s: float = 0.05
+    retry_interval_s: float = 30
+    clock: FixedClock = field(default_factory=FixedClock)
+    cycle: PollCycle = field(init=False)
+    scheduler: Scheduler = field(init=False)
+
+    def __post_init__(self) -> None:
+        settings = TrackerSettings(_env_file=None)
+        client = self.gateway.client()
+        self.cycle = PollCycle(
+            client=client,
+            sessions=self.sessions,
+            notifier=self.notifier,
+            heartbeat=self.heartbeat,
+            rules=HealthRules(
+                locate_fail_threshold=settings.locate_fail_threshold,
+                gateway_down_after_cycles=settings.gateway_down_after_cycles,
+            ),
+            retention=Retention(self.sessions, settings.retention_days),
+            locate_concurrency=settings.locate_concurrency,
+            move_threshold_m=settings.move_threshold_m,
+            now=self.clock,
+        )
+        self.scheduler = Scheduler(
+            cycle=self.cycle,
+            client=client,
+            heartbeat=self.heartbeat,
+            poll_interval_s=self.poll_interval_s,
+            retry_interval_s=self.retry_interval_s,
+        )
+
+    async def fixes(self, device_id: str | None = None) -> list[LocationFix]:
+        """The stored fixes."""
+        async with self.sessions() as session:
+            return await queries.list_fixes(session, device_id)
+
+    def titles(self) -> list[str]:
+        """Titles of the notifications sent so far."""
+        return [n.title for n in self.notifier.sent]
