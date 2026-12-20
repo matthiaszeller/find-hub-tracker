@@ -16,6 +16,12 @@ _LOGGER = logging.getLogger(__name__)
 _CONNECTION_LIMIT = 16
 
 
+def new_http_session() -> aiohttp.ClientSession:
+    """The one aiohttp session shape the fork's calls run on (gateway and host login)."""
+    # enable_cleanup_closed is a deprecated no-op on Python >= 3.12.7 and is left out.
+    return aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=_CONNECTION_LIMIT))
+
+
 def _has_text(data: dict[str, Any], key: str) -> bool:
     value = data.get(key)
     return isinstance(value, str) and bool(value.strip())
@@ -69,8 +75,7 @@ class GoogleSession:
         self.main = await asyncio.to_thread(load_fork, self._secrets_path, self._fork_log_level)
         self.cache = await asyncio.to_thread(self.main._register_file_cache, "")
         await self.main._clear_stale_adm_token(self.cache)
-        # enable_cleanup_closed is a deprecated no-op on Python >= 3.12.7 and is left out.
-        self.http = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=_CONNECTION_LIMIT))
+        self.http = new_http_session()
         self._opened = True
 
     @property

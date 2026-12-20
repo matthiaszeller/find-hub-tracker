@@ -28,9 +28,6 @@ forbidden_modules =
     custom_components
     homeassistant
 allow_indirect_imports = True
-ignored_imports =
-    # auth_cli drives the fork directly (R13 moves that into google/login.py).
-    findhub_gateway.app.auth_cli -> findhub_gateway.google.bootstrap
 
 [importlinter:contract:fastapi]
 name = Only api and app import fastapi
@@ -67,6 +64,3 @@ source_modules =
 forbidden_modules =
     findhub_gateway.google.*
 allow_indirect_imports = True
-ignored_imports =
-    # Same as the fork-door entry: removed by R13.
-    findhub_gateway.app.auth_cli -> findhub_gateway.google.bootstrap

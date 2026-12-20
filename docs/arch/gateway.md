@@ -15,7 +15,7 @@ package plus one subpackage `google/`; no layer folders.
 | `server` | Process entry: settings, logging, backend choice, uvicorn | `main`, `build_backend`, `give_up`, `setup_logging` | app (wiring) |
 | `settings` | Env-driven config, no prefix | `GatewaySettings` | app |
 | `api` | Builds watchdog, catalog and locator, lifespan, token check, problem handlers, three routes, all inside one function | `create_app` | app (routes **and** wiring) |
-| `auth_cli` | `findhub-auth`: drives the fork's private login steps, prints result | `run`, `main`, `EXIT_*` | app (CLI), reaches into the fork |
+| `auth_cli` | `findhub-auth`: parses arguments, prints, returns exit codes; the fork steps are in `google.login` | `run`, `main`, `EXIT_*` | app (CLI) |
 | `backend` | `Protocol` of what the API needs from Google | `Backend` | services (port) |
 | `devices` | Device list cache, TTL, single-flight refresh, list timeout | `DeviceCatalog` | services |
 | `locate` | Coalescing per device, concurrency cap, deadlines, result normalising | `LocateService` | services |
@@ -67,10 +67,10 @@ execs `_vendor/gfmy/main.py`; everything else is fetched at call time with
 | `google.fcm` | `main._setup_fcm_receiver`; `location_request.register_fcm_receiver_provider` |
 | `google.session` | `main._register_file_cache`, `main._clear_stale_adm_token` |
 | `google.errors` | exception classes from `location_request`, `NovaApi.nova_request`, `SpotApi.spot_request`, `Auth.token_retrieval`, `...LocateTracker.decrypt_locations`, `SpotApi.GetEidInfoForE2eeDevices.get_eid_info_request`, `exceptions`; plus the stubbed `homeassistant.exceptions` |
-| `auth_cli` (outside `google/`) | `main._ensure_authenticated`, `_clear_stale_tokens_for_reauth`, `_ensure_aas_token`, `_deferred_writes`, `_ensure_vault_keys`, `_clear_stale_adm_token`, `_setup_fcm_receiver`, `_await_push_credentials`, `_register_file_cache`, `_configure_cli_logging`, `_RUN_OPTIONS`/`_RunOptions`; `KeyBackup.shared_key_retrieval._ENV_CLI_PROCESS` |
+| `google.login` (called by `auth_cli`) | `main._ensure_authenticated`, `_clear_stale_tokens_for_reauth`, `_ensure_aas_token`, `_deferred_writes`, `_ensure_vault_keys`, `_clear_stale_adm_token`, `_setup_fcm_receiver`, `_await_push_credentials`, `_register_file_cache`, `_configure_cli_logging`, `_RUN_OPTIONS`/`_RunOptions`; `KeyBackup.shared_key_retrieval._ENV_CLI_PROCESS` |
 
 Third-party: `fastapi` (`api`, `errors`), `uvicorn` (`server`), `pydantic`/`pydantic_settings`
-(`settings`), `aiohttp` (`google.session`, `google.errors`, `auth_cli`). The vendored closure
+(`settings`), `aiohttp` (`google.session`, `google.errors`). The vendored closure
 pulls `cryptography`, `gpsoauth`, `protobuf`, `grpclib`, etc. Extra `auth` (host only):
 `selenium`, `undetected-chromedriver`, `setuptools`.
 
@@ -83,7 +83,7 @@ pulls `cryptography`, `gpsoauth`, `protobuf`, `grpclib`, etc. Extra `auth` (host
   `RequestValidationError` (-> `invalid_request`) and any `Exception` (-> `internal_error`).
 - **CLI**: `findhub-gateway` -> `server:main`; `findhub-auth` -> `auth_cli:main`
   (`--out` required, `--reauth`, `--debug`, `--no-account-check`, `--check`; exit 0 ok,
-  1 missing `auth` extra, 2 credentials not ok; fork `SystemExit` codes pass through).
+  1 missing `auth` extra, 2 credentials not ok, 4 a login step timed out; fork `SystemExit` codes pass through).
 - **Settings** (`GatewaySettings`, env names = upper-case field): `SECRETS_PATH`,
   `GATEWAY_HOST`, `GATEWAY_PORT`, `GATEWAY_TOKEN`, `GATEWAY_BACKEND` (`google`|`fake`),
   `MAX_CONCURRENT_LOCATES`, `DEVICE_CACHE_TTL_S`, `DEVICES_TIMEOUT_S`, `PUSH_CHECK_INTERVAL_S`,
@@ -144,11 +144,12 @@ running, and after `push_exit_after_s` calls `on_give_up` = `server.give_up` (SI
 itself, so compose's `restart: unless-stopped` restarts the container).
 
 **(e) Host auth.** `auth_cli.main` -> `run`: `--check` -> `read_auth_state` and exit.
-Otherwise `_missing_browser_extra` -> `load_fork(out)` -> set fork env/logging/run options ->
-`_sign_in` (optional `_clear_stale_tokens_for_reauth` with restore on failure, then
-`_ensure_authenticated`, the browser) -> `_register_file_cache("")` -> `asyncio.run(_bootstrap)`
-(AAS token, vault keys, FCM receiver, push credentials inside `_deferred_writes`, then
-`fetch_devices` and print the names) -> `read_auth_state` and exit code.
+Otherwise `_missing_browser_extra` -> `google.login.prepare_fork` (load the fork, set its
+env/logging/run options) -> `sign_in` (optional `_clear_stale_tokens_for_reauth` with restore on
+failure, then `_ensure_authenticated`, the browser) -> `asyncio.run(finish_login)` (register the
+cache, AAS token, vault keys, FCM receiver and push credentials inside `_deferred_writes`, then
+the device list; each await has a named timeout except the person-bound vault keys, and a
+timeout ends as exit 4) -> print the device names -> `read_auth_state` and exit code.
 
 ## Surprising or hard to follow
 

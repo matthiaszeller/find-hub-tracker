@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from findhub_gateway.app import auth_cli
-from findhub_gateway.google import backend
+from findhub_gateway.google import backend, login
 
 ENV = "GOOGLEFINDMY_CLI_PROCESS"
 
@@ -140,8 +140,8 @@ class Harness:
 @pytest.fixture
 def h(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
     harness = Harness(tmp_path / "secrets.json")
-    monkeypatch.setattr(auth_cli, "load_fork", harness.load)
-    monkeypatch.setattr(auth_cli, "fork_module", harness.fork_module)
+    monkeypatch.setattr(login, "load_fork", harness.load)
+    monkeypatch.setattr(login, "fork_module", harness.fork_module)
     monkeypatch.setattr(backend, "fork_module", harness.fork_module)
     monkeypatch.setattr(auth_cli, "_missing_browser_extra", lambda: None)
     monkeypatch.delenv(ENV, raising=False)
@@ -268,7 +268,7 @@ def test_preflight_blocks_before_fork(
             raise ModuleNotFoundError("No module named 'distutils'")
         return real(name)
 
-    monkeypatch.setattr(auth_cli, "load_fork", lambda out: pytest.fail("fork loaded"))
+    monkeypatch.setattr(login, "load_fork", lambda out: pytest.fail("fork loaded"))
     monkeypatch.setattr(auth_cli.importlib, "import_module", fake_import)
     monkeypatch.setattr(auth_cli, "_BROWSER_MODULES", ("undetected_chromedriver",))
     assert auth_cli.run(["--out", str(h.out)]) == 1

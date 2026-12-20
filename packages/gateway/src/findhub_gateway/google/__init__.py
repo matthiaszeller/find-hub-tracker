@@ -5,7 +5,15 @@ GoogleFindMy-HA fork, pinned to a tag and copied byte for byte by ``scripts/sync
 ``bootstrap.py`` loads it.
 """
 
-from findhub_gateway.google.backend import GoogleBackend, fetch_devices
+from findhub_gateway.google.backend import GoogleBackend
+from findhub_gateway.google.login import finish_login, prepare_fork, sign_in
 from findhub_gateway.google.session import GoogleSession, read_auth_state
 
-__all__ = ["GoogleBackend", "GoogleSession", "fetch_devices", "read_auth_state"]
+__all__ = [
+    "GoogleBackend",
+    "GoogleSession",
+    "finish_login",
+    "prepare_fork",
+    "read_auth_state",
+    "sign_in",
+]
