@@ -8,7 +8,7 @@ proves statically that every internal import resolves to a copied file (or to ``
 and every external import is stdlib or in ``ALLOWED_EXTERNAL``. It then records the commit and a
 sha256 table in ``UPSTREAM.md``. ``--verify`` compares the files on disk with that table (no git,
 no network); the test ``test_vendor_integrity.py`` runs it.
-See docs/rewrite/implementation-plan.md (P5) for the exact copy rules.
+The copy rules are the constants below; docs/repo-layout.md explains the vendoring.
 """
 
 import argparse

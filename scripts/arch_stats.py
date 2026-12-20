@@ -1,6 +1,6 @@
 """Print deterministic structure metrics (size, imports, complexity) as Markdown.
 
-Usage: uv run python scripts/arch_stats.py [--label TEXT] > docs/refactor/baseline.md
+Usage: uv run python scripts/arch_stats.py [--label TEXT] > FILE.md
 
 Stdlib only (`ast`). Scope: `packages/{contract,gateway,tracker}/src`; the vendored
 Google code is collapsed into one node; tests are counted as totals.
@@ -346,7 +346,7 @@ def main() -> None:
     lines = [
         f"# Architecture metrics{suffix}",
         "",
-        "Regenerate: `uv run python scripts/arch_stats.py --label LABEL > docs/refactor/FILE.md`",
+        "Regenerate: `uv run python scripts/arch_stats.py --label LABEL > FILE.md`",
         "",
         *size_section(modules, vendor),
         *imports_lines,

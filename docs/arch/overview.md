@@ -78,8 +78,8 @@ the gateway itself opened to FCM.
 | `auth` (`findhub-auth`) | One-shot host CLI, `findhub_gateway.app.auth_cli:main`; needs the `auth` extra (selenium), so it never runs in a container | [`gateway.md`](gateway.md) |
 | `chrome` | Local Chrome driven by selenium; why login cannot run in the gateway container | [`gateway.md`](gateway.md) |
 | `secrets` | `data/secrets/secrets.json`: Google credentials, written by `findhub-auth`, mounted read-write into the gateway (FCM may re-register). Never committed or logged | [`gateway.md`](gateway.md) |
-| `envfile` | `.env` (from `.env.example`): `GATEWAY_TOKEN`, `HEALTHCHECKS_URL` and the other settings, given to both containers by `env_file` | [`repo-layout.md`](../rewrite/repo-layout.md) |
-| `gw` | The `gateway` container, `findhub-gateway` (`findhub_gateway.app.server:main`, FastAPI): `/v1/health`, `/v1/devices`, `/v1/devices/{id}/locate`. No published port; the bearer token is required only when `GATEWAY_TOKEN` is set (`/v1/health` is always open); unset means all routes are open | [`gateway.md`](gateway.md), [`gateway-api.md`](../rewrite/gateway-api.md) |
+| `envfile` | `.env` (from `.env.example`): `GATEWAY_TOKEN`, `HEALTHCHECKS_URL` and the other settings, given to both containers by `env_file` | [`repo-layout.md`](../repo-layout.md) |
+| `gw` | The `gateway` container, `findhub-gateway` (`findhub_gateway.app.server:main`, FastAPI): `/v1/health`, `/v1/devices`, `/v1/devices/{id}/locate`. No published port; the bearer token is required only when `GATEWAY_TOKEN` is set (`/v1/health` is always open); unset means all routes are open | [`gateway.md`](gateway.md), [`gateway-api.md`](../gateway-api.md) |
 | `tr` | The `tracker` container, `findhub-tracker run` (`findhub_tracker.app.cli:main`): polls, stores, notifies. Reaches the gateway only through `GatewayClient` | [`tracker.md`](tracker.md), [`contract.md`](contract.md) |
 | `cli` | `findhub-tracker status`, `history`, `export`, run with `docker compose exec` in the tracker container; reads the database and, for `status`, `/v1/health` | [`tracker.md`](tracker.md) |
 | `db` | `data/tracker/tracker.db` (bind mount): the `devices` and `fixes` tables. Personal location data | [`tracker.md`](tracker.md) |
@@ -117,6 +117,6 @@ rules, notifies and pings the heartbeat (all in step 1's page).
 - [`contract.md`](contract.md): the shared client and models, and what each problem code means
   to the tracker.
 
-Related: [`gateway-api.md`](../rewrite/gateway-api.md) (the HTTP contract),
-[`repo-layout.md`](../rewrite/repo-layout.md) (workspace, compose, host auth),
+Related: [`gateway-api.md`](../gateway-api.md) (the HTTP contract),
+[`repo-layout.md`](../repo-layout.md) (workspace, compose, host auth),
 [`code-style.md`](../code-style.md) (the rubric).

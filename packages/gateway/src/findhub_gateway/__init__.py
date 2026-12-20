@@ -3,7 +3,7 @@
 The tracker reaches the gateway over HTTP through the ``findhub_contract`` package. Only the
 gateway is GPL-3.0, because it ships vendored GPL code.
 
-See docs/rewrite/repo-layout.md.
+See docs/repo-layout.md.
 """
 
 from importlib.metadata import version

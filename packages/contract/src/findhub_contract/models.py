@@ -1,4 +1,4 @@
-"""Wire models of the gateway API (see docs/rewrite/gateway-api.md).
+"""Wire models of the gateway API (see docs/gateway-api.md).
 
 The gateway serialises these models into its HTTP responses and the tracker
 parses them back. All models are pydantic, frozen, and ignore unknown fields,

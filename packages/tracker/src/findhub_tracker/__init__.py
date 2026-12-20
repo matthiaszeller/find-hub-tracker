@@ -1,4 +1,4 @@
-"""findhub-tracker. See docs/rewrite/repo-layout.md."""
+"""findhub-tracker. See docs/repo-layout.md."""
 
 from importlib.metadata import version
 

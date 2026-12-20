@@ -1,7 +1,7 @@
 # Map: `contract` (`packages/contract/src/findhub_contract/`)
 
 Checked against `9ae2595`. The HTTP contract itself (paths, JSON, auth) is in
-[`docs/rewrite/gateway-api.md`](../rewrite/gateway-api.md).
+[`docs/gateway-api.md`](../gateway-api.md).
 
 ## Purpose
 

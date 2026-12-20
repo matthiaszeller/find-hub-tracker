@@ -2,7 +2,7 @@
 
 One repository, a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)
 with three packages and two container images. What runs where and how each package is built
-is in [`docs/arch/`](../arch/overview.md); this page keeps what only it covers: the workspace
+is in [`docs/arch/`](arch/overview.md); this page keeps what only it covers: the workspace
 tree, compose, host login and file locations. Checked against `9ae2595`.
 
 ```
@@ -75,7 +75,7 @@ Google's API). Why this shape, with numbers: [gateway-porting-options.md](gatewa
   tag, commit and file list.
 - **Closed import set.** The script fails if the copied files import a module outside the list.
 - **One seam.** Only `google/` imports `_vendor/`; how it wires the fork is in
-  [`docs/arch/gateway.md`](../arch/gateway.md).
+  [`docs/arch/gateway.md`](arch/gateway.md).
 - **Excluded from our tooling.** `_vendor/` is skipped by ruff and mypy and tested only through
   `google/`.
 

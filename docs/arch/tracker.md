@@ -1,7 +1,7 @@
 # Map: `findhub_tracker` (packages/tracker)
 
-Checked against `c1ccf39`. Numbers and import graph: `make stats`. Judgement and history:
-`docs/refactor/`. Overview of all packages: [overview.md](overview.md); the HTTP client the
+Checked against `c1ccf39`. Numbers and import graph: `make stats`. History: tag
+`refactor-v2`. Overview of all packages: [overview.md](overview.md); the HTTP client the
 tracker uses and its timeouts: [contract.md](contract.md).
 
 ## Purpose

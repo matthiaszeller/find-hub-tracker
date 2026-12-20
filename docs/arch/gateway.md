@@ -3,7 +3,7 @@
 Checked against `c1ccf39`.
 
 The gateway is the only process that talks to Google Find Hub. It serves the `/v1` HTTP
-contract ([`gateway-api.md`](../rewrite/gateway-api.md); wire models and problem codes are owned
+contract ([`gateway-api.md`](../gateway-api.md); wire models and problem codes are owned
 by the [contract map](contract.md)) on top of the vendored GoogleFindMy-HA fork. It also ships
 `findhub-auth`, a host-only CLI that runs the fork's browser login and writes `secrets.json`.
 Two console scripts: `findhub-gateway` is `app.server:main`, `findhub-auth` is
@@ -385,7 +385,7 @@ name once per loaded fork.
 
 ## Public interface
 
-- **HTTP**: the three `/v1` routes, [`gateway-api.md`](../rewrite/gateway-api.md).
+- **HTTP**: the three `/v1` routes, [`gateway-api.md`](../gateway-api.md).
 - **Settings**: `GatewaySettings` in `app/settings.py` (defaults) and the env table in the
   [README](../../README.md).
 - **`findhub-auth`** flags and exit codes: the host login diagram above.

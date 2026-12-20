@@ -12,7 +12,7 @@ It provides:
   ``GatewayUnreachable`` for transport failures.
 - ``GatewayClient`` (``client``): a thin async httpx client for the gateway endpoints.
 
-See docs/rewrite/repo-layout.md for the package layout.
+See docs/repo-layout.md for the package layout.
 """
 
 from importlib.metadata import version

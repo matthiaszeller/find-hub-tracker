@@ -5,25 +5,29 @@ Google Find Hub) and a **tracker** (polling, history, notifications), joined by
 a small **contract** package. Design docs, authoritative:
 
 - `docs/code-style.md`: the rubric every change and review is judged against
-- `docs/refactor/workflow.md`: refactor v2 (current work); its plan is `docs/refactor/plan.md`
-- `docs/orchestration.md`: who does what (agents, models), branches and tags
-- `docs/rewrite/gateway-api.md`: the HTTP contract
-- `docs/rewrite/repo-layout.md`: packages, modules, compose, host auth
-- `docs/rewrite/gateway-porting-options.md`: why the Google code is vendored as it is
-- `docs/rewrite/implementation-plan.md`: rewrite v1 phases (done; history)
+- `docs/orchestration.md`: who does what (agents, models), branches and tags, lessons
+- `docs/arch/`: architecture maps and diagrams, start at `overview.md` (`make arch` checks them)
+- `docs/gateway-api.md`: the HTTP contract
+- `docs/repo-layout.md`: workspace, compose, host auth, file locations
+- `docs/gateway-porting-options.md`: why the Google code is vendored as it is
+
+History is in git. Tags: `legacy` (pre-rewrite), `rewrite-v1`, `refactor-v2`. Process docs
+(plans, findings, before/after numbers) were removed once each effort ended; read them with
+`git show rewrite-v1:docs/rewrite/implementation-plan.md` or
+`git show refactor-v2~1:docs/refactor/plan.md` (also `workflow.md`, `findings/`, `baseline.md`).
 
 Read the docs, not the old code. The pre-rewrite code is at tag `legacy` if ever
 needed (`git show legacy:src/find_hub_tracker/<file>`).
 
 Branches: `main` (reviewed; owner only), `dev` (integration; architect only),
-`refactor/rNN-<slug>` (one phase; its agent commits there). Subagents never commit
+`<effort>/<id>-<slug>` (one phase; its agent commits there). Subagents never commit
 to `main` or `dev` and never push.
 
 ## Commands
 
 ```bash
 uv sync --all-packages      # install everything (make sync)
-make check                  # ruff lint + format check, mypy, pytest: must pass
+make check                  # ruff, import-linter, arch docs, mypy, pytest: must pass
 make fmt                    # autofix lint + format
 uv run pytest packages/tracker/tests -k name   # focused tests
 ```

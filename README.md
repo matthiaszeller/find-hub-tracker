@@ -4,8 +4,8 @@ Tracks the location of Google Find Hub devices, keeps a history and sends
 notifications when something happens.
 
 **Status: the rewrite is functional** (gateway, tracker and CLI work end to end), with
-container images and a compose file; refactor v2 is in progress. Design:
-[`docs/rewrite/`](docs/rewrite/) and [`docs/arch/`](docs/arch/overview.md).
+container images and a compose file. Design: [`docs/arch/`](docs/arch/overview.md),
+[`docs/gateway-api.md`](docs/gateway-api.md) and [`docs/repo-layout.md`](docs/repo-layout.md).
 
 - `packages/gateway`: HTTP gateway to Google Find Hub (GPL-3.0; wraps
   vendored GoogleFindMy-HA protocol code)
