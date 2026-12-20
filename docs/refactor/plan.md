@@ -50,10 +50,11 @@ names are not pinned.
 | R13 | Gateway host login out of the CLI                       | G-04                     | implementer | high | R10        | R11, R12 (other files) |
 | R14 | Code leftovers, ignores, exports                         | review leftovers         | implementer | low  | all        | —             |
 | R15 | Architecture docs: diagrams, drift check, close out     | workflow step G          | implementer + reviewer | low | R14 | —        |
+| R16 | Code findings from the R15 diagram review               | R15 review               | implementer | low  | R15        | —             |
 
 Waves (owner reviews `dev` after each; `main` is fast-forwarded and tagged `refactor-v2` only at the end):
 **W0** R01–R04 (bugs and safety net) · **W1** R05 (contract) · **W2** R06–R09 (tracker) and
-**W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14, R15.
+**W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14, R15, R16.
 
 ---
 
@@ -338,3 +339,35 @@ four specs next to it) and closes the refactor.
 - Then the owner fast-forwards `main` to `dev` and tags `refactor-v2`.
 
 Behaviour changes allowed: none (docs, one script, one `make` step).
+
+### R16 — Code findings from the R15 diagram review
+
+The fresh R15 review read every diagram against the code and found six code problems. Owner
+decision (2026-12-20): fix them before the tag, and bound the person steps of the login
+generously rather than record an exemption.
+
+1. `google/login.py`, `app/auth_cli.py` (medium): fork exceptions other than our own timeouts
+   escape `findhub-auth` as a traceback with exit 1, the same code as a missing extra. Every fork
+   exception in `prepare_fork`, `sign_in` and `finish_login` is translated once through
+   `map_exception` into a `ProblemError`, so `run` exits 4 with a message (CLAUDE.md "no
+   exception from the vendored code escapes"; rubric §5).
+2. `google/login.py` (low): the person-bound steps (`sign_in`, `_ensure_vault_keys`) get one
+   generous named bound (15 minutes each), then exit 4 with a message that says which step ran
+   out of time (CLAUDE.md "no call waits without a timeout").
+3. `app/wiring.py`, `app/settings.py` (low): the backend start gets its own setting,
+   `push_start_timeout_s`, with today's value as default, instead of reusing
+   `push_restart_timeout_s` (rubric §4).
+4. `packages/tracker/.importlinter` (low): `findhub_tracker.errors` becomes the lowest layer, as
+   in the gateway.
+5. `services/runtime.py` `STOP_TIMEOUT_S` (low): larger than the receiver's worst-case stop
+   (setup wait plus `async_stop`, `2 × RECEIVER_STOP_TIMEOUT_S`) plus the session close, so the
+   close is never cut off; or one shared deadline for the whole stop.
+6. `adapters/__init__.py` (low): docstring says what the package holds (an HTTP heartbeat ping
+   and the log notifier; the notifier is the only port implementation).
+
+Docs: the affected diagrams and tables (gateway D2, D5, timeouts T1; tracker T1; README
+settings table) change in the same phase; `make arch` checks the names and values.
+
+Behaviour changes allowed: `findhub-auth` exits 4 with a message where it used to crash, and
+after 15 minutes in a person step; a new optional setting `PUSH_START_TIMEOUT_S`; a longer
+shutdown bound.
