@@ -291,5 +291,7 @@ unchanged. **Done when** also: the owner runs `findhub-auth --check` and, once, 
 `docs/rewrite/repo-layout.md` updated (or the latter replaced by `docs/arch/`); README checked;
 each subpackage's `__init__.py` exports its public names (rubric §1), unless that adds a
 pass-through layer the reviewer rejects;
-G-04's leftover (the capture script still repeats the device-list request; split a
+From the R12 review: `google/login.py` cancels the fork's receiver setup when its push-receiver
+step times out (the R03 half-built-receiver concern, in the CLI); G-07's single builder for the
+two `locate_timeout` titles. G-04's leftover (the capture script still repeats the device-list request; split a
 `fetch_device_rows` out of `google/backend.py` or drop the point); lessons section in `docs/orchestration.md`; owner tags `refactor-v2` on `main`.
