@@ -206,8 +206,17 @@ stored rows) unchanged.
 used by the heartbeat and the cycle (the test-only third variant goes). The poll cycle, the
 scheduling loop and retention are separate (`services/poll_cycle.py`, `scheduler.py`,
 `retention.py`); no function over the ruff limits, and the R06 ignores for them are removed. Only
-the outermost loop catches `Exception`, and it logs. Prune catches `SQLAlchemyError` like the
-cycle's save (R07 review). **Behaviour changes** none.
+the outermost loop catches `Exception`, and it logs; the one other place is the per-device
+locate task (R02 isolation), which logs and records `tracker_error`. Prune catches
+`SQLAlchemyError` like the cycle's save (R07 review) and runs after the cycle's write, so a prune
+bug cannot cost a cycle its fixes. The `Notifier` port declares `NotificationFailed`.
+**Behaviour changes** (R08 review) only for errors that are bugs: a notifier error other than
+`NotificationFailed`, a non-`GatewayError` from the health probe and a non-`SQLAlchemyError` from
+pruning are no longer logged and passed over; they reach the outermost handler ("cycle failed"
+with a traceback, an unhealthy heartbeat ping, the next cycle on schedule), and that cycle's
+remaining notifications are not sent. Logger names change from `services.service` to
+`services.poll_cycle`, `.scheduler`, `.retention`. Messages, alerts, heartbeat and `CycleReport`
+are otherwise unchanged.
 
 ### R09 — Tracker wiring, notifier, CLI
 
