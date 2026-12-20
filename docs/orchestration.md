@@ -72,6 +72,28 @@ itself. Live runs use a temporary tracker database and never print `data/secrets
 - **Agents commit** on their own branches; integration happens on `dev`, so `main`
   only ever holds reviewed work.
 
+## Lessons from refactor v2
+
+- **Behaviour-pinning tests first** (R01) made every later phase checkable: the client↔gateway
+  round trip and the frozen schema caught what reorganising alone would have hidden.
+- **A fresh reviewer per phase was worth it every time.** It found real bugs the implementer's
+  green tests missed: swapped settings in R16, a capture script reading its pin too late in
+  R14, a wrapper that pinned old behaviour in R14. Tests passing proves little when no test pins
+  the thing that changed.
+- **Reviewers should read the vendored code** before judging a workaround around it (R14: the
+  receiver concern was void once someone read the fork).
+- **"Behaviour changes allowed" per phase** kept diffs honest: every visible change had to be
+  named in the plan or sent back.
+- **Live tests need one gateway per Google login.** A running compose stack silently broke a
+  manual test in W0; check `docker ps` before any live run.
+- **Diagrams drawn from the code, then reviewed against the code, then drift-checked** found six
+  code problems (R16) that no earlier review saw. Drawing is a review technique, not only
+  documentation.
+- **Parallel agents need fixed seams**: exact headings, anchor comments and file ownership in
+  the brief let four pages be drawn at once and merged without conflicts.
+- **What didn't work:** an agent hand-back that said only "pending"; briefs that left a choice
+  open ("or drop the point") got the wrapper version first. Name the expected shape.
+
 ## Token rules
 
 - Fresh context per phase and per review; never one growing session.

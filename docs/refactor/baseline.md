@@ -2,6 +2,34 @@
 
 Regenerate: `uv run python scripts/arch_stats.py --label LABEL > docs/refactor/FILE.md`
 
+## Before and after (refactor v2)
+
+After numbers: [after.md](after.md) (dev `a5d01e3`, same script).
+
+| | before (`2314ac5`) | after (`a5d01e3`) |
+| --- | --- | --- |
+| contract source lines (modules) | 569 (4) | 543 (4) |
+| gateway source lines (modules) | 1233 (19) | 1576 (29) |
+| tracker source lines (modules) | 1148 (12) | 1447 (27) |
+| test lines, all packages | 3627 | 5089 |
+| functions over 50 lines | 3 | 0 |
+| functions with more than 5 parameters | 1 | 0 |
+| highest complexity (this script) | 15, tracker `run_cycle` | 14, gateway `PushWatchdog.check_once` |
+| import cycles | none | none |
+| import-linter contracts | 0 | 9 (5 gateway, 4 tracker), all kept |
+| lint ignores in source and scripts | several | none (one per-test-file set) |
+
+Reading it:
+- Source grew by about 600 lines. Most of it is structure the rubric asked for (layer
+  subpackages with `__init__` exports, one wiring module per service, `errors.py`, the login
+  module out of the CLI) and the fixed bugs and bounds (R02–R04, R12, R16). The vendored code is
+  unchanged.
+- No function is long or wide any more. The worst one before, the tracker's 82-line
+  `run_cycle`, is now `PollCycle` with no method over complexity 6.
+- Two functions still score above the rubric's 10 with this script: `PushWatchdog.check_once`
+  (14) and `detect_movement` (13). Ruff's `C901` (max 10) passes on both because mccabe counts
+  boolean operators differently; both are flat decision lists that read top-down. Left as is.
+
 ## 1. Size
 
 | package | modules | source lines | test lines |
