@@ -3,15 +3,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, ProblemCode, PushHealth
 
-from findhub_tracker.domain import (
-    AuthRequired,
+from findhub_tracker.domain.events import (
     AuthRestored,
+    GatewayAuthRequired,
     GatewayDown,
     GatewayRecovered,
     LocateFailing,
     LocateRecovered,
 )
-from findhub_tracker.rules import HealthRules, LocatePolicy, locatable, locate_policy
+from findhub_tracker.domain.health import HealthRules, LocatePolicy, locatable, locate_policy
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -69,7 +69,7 @@ def test_custom_down_threshold() -> None:
 def test_auth_edge_and_no_gateway_down() -> None:
     r = HealthRules()
     first = r.on_cycle_health(NOAUTH, t(0))
-    assert first == [AuthRequired(at=t(0), state="revoked")]
+    assert first == [GatewayAuthRequired(at=t(0), state="revoked")]
     assert not r.should_locate()
     for i in range(1, 11):
         assert r.on_cycle_health(NOAUTH, t(i)) == []  # no duplicates, never GatewayDown

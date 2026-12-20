@@ -1,25 +1,16 @@
-import logging
 from datetime import UTC, datetime
 
-import pytest
-
-from findhub_tracker.domain import (
-    AuthRequired,
+from findhub_tracker.domain.events import (
     AuthRestored,
+    GatewayAuthRequired,
     GatewayDown,
     GatewayRecovered,
     LocateFailing,
     LocateRecovered,
-    LocationFix,
     Moved,
 )
-from findhub_tracker.notify import (
-    LogNotifier,
-    Notification,
-    build_notifier,
-    notification_for,
-)
-from findhub_tracker.settings import TrackerSettings
+from findhub_tracker.domain.models import LocationFix
+from findhub_tracker.domain.notifications import notification_for
 
 AT = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -39,8 +30,8 @@ def test_moved() -> None:
     assert n.url == "https://www.google.com/maps?q=48.5,9.25"
 
 
-def test_auth_required() -> None:
-    n = notification_for(AuthRequired(AT, "needs_login"))
+def test_gateway_auth_required() -> None:
+    n = notification_for(GatewayAuthRequired(AT, "needs_login"))
     assert n.priority == "high"
     assert n.body == "run findhub-auth on the host, then restart the gateway"
 
@@ -66,16 +57,3 @@ def test_locate_failing() -> None:
 def test_locate_recovered() -> None:
     n = notification_for(LocateRecovered(AT, "d1", "Keys"))
     assert n.priority == "low" and n.device_id == "d1"
-
-
-async def test_log_notifier_levels(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.notify")
-    notifier = LogNotifier()
-    await notifier.send(Notification("a", "b", priority="high"))
-    await notifier.send(Notification("c", "d"))
-    levels = [r.levelno for r in caplog.records if r.name == "findhub_tracker.notify"]
-    assert levels == [logging.WARNING, logging.INFO]
-
-
-def test_build_notifier() -> None:
-    assert isinstance(build_notifier(TrackerSettings(_env_file=None)), LogNotifier)

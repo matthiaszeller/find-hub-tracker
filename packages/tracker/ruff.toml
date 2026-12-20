@@ -2,3 +2,20 @@ extend = "../../pyproject.toml"
 
 [lint.flake8-tidy-imports.banned-api]
 "findhub_gateway".msg = "The tracker talks to the gateway only over HTTP via findhub_contract (GPL boundary)."
+
+[lint]
+extend-select = ["C901", "PLR0913", "PLR0915"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 5
+
+[lint.per-file-ignores]
+"**/tests/**" = ["T20"]
+# R08 rewrites TrackerService and this test's Env (Env.__init__ has too many arguments).
+"tests/services/test_service.py" = ["PLR0913"]
+# TrackerService.__init__ (6 args) and run_cycle (C901, PLR0915): R08 splits the service into
+# PollCycle, scheduler and retention and removes this ignore.
+"src/findhub_tracker/services/service.py" = ["C901", "PLR0913", "PLR0915"]

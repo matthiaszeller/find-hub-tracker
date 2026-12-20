@@ -1,4 +1,4 @@
-"""Pure rules: movement detection and the health/alert state machine."""
+"""Pure rules: the health/alert state machine and the locate-error policy."""
 
 from collections.abc import Mapping
 from datetime import datetime
@@ -14,18 +14,15 @@ from findhub_contract import (
     ProblemCode,
 )
 
-from findhub_tracker.domain import (
-    AuthRequired,
+from findhub_tracker.domain.events import (
     AuthRestored,
     DomainEvent,
+    GatewayAuthRequired,
     GatewayDown,
     GatewayRecovered,
     LocateFailing,
     LocateRecovered,
-    LocationFix,
-    Moved,
 )
-from findhub_tracker.geo import haversine_m
 
 
 class LocatePolicy(StrEnum):
@@ -66,48 +63,6 @@ LOCATE_POLICY: Final[Mapping[str, LocatePolicy]] = {
 def locate_policy(code: str) -> LocatePolicy:
     """The policy for a locate error code; unknown codes count."""
     return LOCATE_POLICY.get(code, LocatePolicy.COUNT)
-
-
-def movement(
-    prev: LocationFix | None,
-    cur: LocationFix,
-    *,
-    device_name: str,
-    threshold_m: float,
-    at: datetime,
-) -> Moved | None:
-    """Detect a significant move between two fixes.
-
-    Args:
-        prev: The previous fix, if any.
-        cur: The new fix.
-        device_name: Display name for the event.
-        threshold_m: Minimum distance in metres to count as a move.
-        at: Event time.
-
-    Returns:
-        A ``Moved`` event if both fixes have coordinates, ``cur`` is newer, and the distance
-        exceeds both the threshold and the sum of both accuracies (jitter guard); else ``None``.
-    """
-    if prev is None or not prev.has_coordinates or not cur.has_coordinates:
-        return None
-    if cur.observed_at <= prev.observed_at:
-        return None
-    assert prev.latitude is not None
-    assert prev.longitude is not None
-    assert cur.latitude is not None
-    assert cur.longitude is not None
-    d = haversine_m(prev.latitude, prev.longitude, cur.latitude, cur.longitude)
-    if d <= threshold_m or d <= (prev.accuracy_m or 0) + (cur.accuracy_m or 0):
-        return None
-    return Moved(
-        at=at,
-        device_id=cur.device_id,
-        device_name=device_name,
-        previous=prev,
-        current=cur,
-        distance_m=d,
-    )
 
 
 def locatable(health: Health | None) -> bool:
@@ -168,7 +123,7 @@ class HealthRules:
             self._unhealthy_cycles = 0
             if not self._auth_required:
                 self._auth_required = True
-                events.append(AuthRequired(at=at, state=health.auth.state.value))
+                events.append(GatewayAuthRequired(at=at, state=health.auth.state.value))
             return events
 
         if self._auth_required:

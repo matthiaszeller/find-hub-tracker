@@ -29,10 +29,11 @@ from findhub_contract import (
     ReportStatus,
 )
 
-from findhub_tracker.heartbeat import Heartbeat
-from findhub_tracker.service import TrackerService, utcnow
-from findhub_tracker.settings import TrackerSettings
-from findhub_tracker.store import Store
+from findhub_tracker.adapters.heartbeat import Heartbeat
+from findhub_tracker.app.settings import TrackerSettings
+from findhub_tracker.persistence.store import Store
+from findhub_tracker.services.clock import utcnow
+from findhub_tracker.services.service import TrackerService
 
 DEV = Device(id="d1", name="Phone")
 
@@ -263,7 +264,7 @@ async def _until(predicate: Any) -> None:
 
 
 async def test_probe_triggers_early_cycle(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.service")
     gw = gateway_with(result(report()), health=[_degraded(), _degraded(), make_health()])
     env = Env(gw, poll_interval_s=30, retry_interval_s=0.01)
     stop = asyncio.Event()
@@ -273,7 +274,9 @@ async def test_probe_triggers_early_cycle(caplog: pytest.LogCaptureFixture) -> N
     async with asyncio.timeout(1):
         await task
     assert gw.health_calls == 4  # cycle, two probes (one degraded), then the early cycle
-    messages = [r.getMessage() for r in caplog.records if r.name == "findhub_tracker.service"]
+    messages = [
+        r.getMessage() for r in caplog.records if r.name == "findhub_tracker.services.service"
+    ]
     assert "cycle skipped: gateway degraded" in messages
     assert "cycle (early, gateway recovered): located=1 failed=0 new_fixes=1 events=0" in messages
 
@@ -345,7 +348,7 @@ async def test_probe_errors_are_quiet_and_do_not_stop_probing(
 
 
 async def test_cycle_summary_line(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.service")
     env = Env(gateway_with(result(report())))
     r = await env.service.run_cycle()
     assert not r.skipped
@@ -364,7 +367,7 @@ async def test_cycle_summary_line(caplog: pytest.LogCaptureFixture) -> None:
 async def test_skipped_cycle_line(
     caplog: pytest.LogCaptureFixture, health: list[Any], reason: str
 ) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.service")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.service")
     r = await Env(gateway_with(result(report()), health=health)).service.run_cycle()
     assert r.skipped
     lines = [m for m in (x.getMessage() for x in caplog.records) if m.startswith("cycle")]

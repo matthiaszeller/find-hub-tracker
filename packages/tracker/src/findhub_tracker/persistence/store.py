@@ -9,8 +9,8 @@ from sqlalchemy import Engine, RowMapping, Table, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from findhub_tracker.db import devices_table, fixes_table, make_engine
-from findhub_tracker.domain import DeviceInfo, LocationFix
+from findhub_tracker.domain.models import DeviceInfo, LocationFix
+from findhub_tracker.persistence.database import devices_table, fixes_table, make_engine
 
 _FIX_FIELDS = tuple(f.name for f in dataclasses.fields(LocationFix))
 _DEVICE_FIELDS = tuple(f.name for f in dataclasses.fields(DeviceInfo))

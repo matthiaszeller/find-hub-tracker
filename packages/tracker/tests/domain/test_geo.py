@@ -1,6 +1,6 @@
 import pytest
 
-from findhub_tracker.geo import haversine_m
+from findhub_tracker.domain.geo import haversine_m
 
 
 @pytest.mark.parametrize(

@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from findhub_contract import LocationReport, ReportSource, ReportStatus
 
-from findhub_tracker.domain import LocationFix, fix_from_report
-from findhub_tracker.rules import movement
+from findhub_tracker.domain.models import LocationFix, fix_from_report
+from findhub_tracker.domain.movement import movement
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 

@@ -1,7 +1,7 @@
 import pytest
 from findhub_contract import MAX_LOCATE_TIMEOUT_S, MIN_LOCATE_TIMEOUT_S
 
-from findhub_tracker.settings import TrackerSettings
+from findhub_tracker.app.settings import TrackerSettings
 
 
 def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from findhub_contract import (
     AuthState,
@@ -16,28 +16,26 @@ from findhub_contract import (
     LocateResult,
 )
 
-from findhub_tracker.domain import DeviceInfo, DomainEvent, LocationFix, fix_from_report
-from findhub_tracker.heartbeat import Heartbeat
-from findhub_tracker.notify import Notifier, notification_for
-from findhub_tracker.rules import (
+from findhub_tracker.adapters.heartbeat import Heartbeat
+from findhub_tracker.app.settings import TrackerSettings
+from findhub_tracker.domain.events import DomainEvent
+from findhub_tracker.domain.health import (
     TRACKER_ERROR_CODE,
     HealthRules,
     LocatePolicy,
     locatable,
     locate_policy,
-    movement,
 )
-from findhub_tracker.settings import TrackerSettings
-from findhub_tracker.store import Store
+from findhub_tracker.domain.models import DeviceInfo, LocationFix, fix_from_report
+from findhub_tracker.domain.movement import movement
+from findhub_tracker.domain.notifications import notification_for
+from findhub_tracker.persistence.store import Store
+from findhub_tracker.services.clock import utcnow
+from findhub_tracker.services.ports import Notifier
 
 _log = logging.getLogger(__name__)
 
 _PRUNE_EVERY = timedelta(hours=24)
-
-
-def utcnow() -> datetime:
-    """The current time as an aware UTC datetime."""
-    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)

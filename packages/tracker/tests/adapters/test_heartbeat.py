@@ -1,6 +1,6 @@
 import httpx
 
-from findhub_tracker.heartbeat import Heartbeat
+from findhub_tracker.adapters.heartbeat import Heartbeat
 
 
 async def test_ping_ok_and_fail_urls() -> None:

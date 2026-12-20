@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError, StatementError
 
-from findhub_tracker.db import devices_table, fixes_table
-from findhub_tracker.domain import DeviceInfo, LocationFix
-from findhub_tracker.store import Store
+from findhub_tracker.domain.models import DeviceInfo, LocationFix
+from findhub_tracker.persistence.database import devices_table, fixes_table
+from findhub_tracker.persistence.store import Store
 
 T0 = datetime(2026, 1, 1, 12, tzinfo=UTC)
 

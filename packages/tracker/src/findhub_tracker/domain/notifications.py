@@ -1,22 +1,18 @@
-"""Notifications: the interface, a logging backend, and event-to-message mapping."""
+"""Notifications: the message type and the event-to-message mapping."""
 
-import logging
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
-from findhub_tracker.domain import (
-    AuthRequired,
+from findhub_tracker.domain.events import (
     AuthRestored,
     DomainEvent,
+    GatewayAuthRequired,
     GatewayDown,
     GatewayRecovered,
     LocateFailing,
     LocateRecovered,
     Moved,
 )
-from findhub_tracker.settings import TrackerSettings
-
-_log = logging.getLogger("findhub_tracker.notify")
 
 
 @dataclass(frozen=True)
@@ -28,23 +24,6 @@ class Notification:
     priority: Literal["low", "normal", "high"] = "normal"
     device_id: str | None = None
     url: str | None = None  # e.g. a map link
-
-
-class Notifier(Protocol):
-    """Delivers notifications somewhere."""
-
-    async def send(self, n: Notification) -> None:
-        """Deliver one notification."""
-        ...
-
-
-class LogNotifier(Notifier):
-    """Logs each notification; high priority at WARNING, the rest at INFO."""
-
-    async def send(self, n: Notification) -> None:
-        """Log the notification."""
-        level = logging.WARNING if n.priority == "high" else logging.INFO
-        _log.log(level, "%s: %s%s", n.title, n.body, f" ({n.url})" if n.url else "")
 
 
 def notification_for(event: DomainEvent) -> Notification:
@@ -59,7 +38,7 @@ def notification_for(event: DomainEvent) -> Notification:
                 device_id=event.device_id,
                 url=f"https://www.google.com/maps?q={cur.latitude},{cur.longitude}",
             )
-        case AuthRequired():
+        case GatewayAuthRequired():
             return Notification(
                 title="Google sign-in required",
                 body="run findhub-auth on the host, then restart the gateway",
@@ -95,10 +74,3 @@ def notification_for(event: DomainEvent) -> Notification:
                 priority="low",
                 device_id=event.device_id,
             )
-
-
-def build_notifier(settings: TrackerSettings) -> Notifier:
-    """Build the notifier selected in settings."""
-    match settings.notifier:
-        case "log":
-            return LogNotifier()

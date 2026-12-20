@@ -21,11 +21,11 @@ from findhub_contract import (
     PushHealth,
 )
 
-from findhub_tracker.db import make_engine
-from findhub_tracker.domain import DeviceInfo, LocationFix
-from findhub_tracker.heartbeat import Heartbeat
-from findhub_tracker.notify import Notification
-from findhub_tracker.store import Store
+from findhub_tracker.adapters.heartbeat import Heartbeat
+from findhub_tracker.domain.models import DeviceInfo, LocationFix
+from findhub_tracker.domain.notifications import Notification
+from findhub_tracker.persistence.database import make_engine
+from findhub_tracker.persistence.store import Store
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 

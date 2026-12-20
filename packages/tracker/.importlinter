@@ -1,0 +1,45 @@
+[importlinter]
+root_package = findhub_tracker
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Tracker layers
+type = layers
+layers =
+    findhub_tracker.app
+    findhub_tracker.services
+    findhub_tracker.persistence | findhub_tracker.adapters
+    findhub_tracker.domain
+# R09 hands settings values to the services.
+ignored_imports =
+    findhub_tracker.services.service -> findhub_tracker.app.settings
+
+[importlinter:contract:domain-pure]
+# import-linter cannot forbid submodules of external packages, so findhub_contract.client and
+# sqlalchemy.ext.asyncio (in the plan's contract) are not expressible; both are covered by review.
+name = The domain has no I/O libraries
+type = forbidden
+source_modules = findhub_tracker.domain
+forbidden_modules =
+    httpx
+    aiosqlite
+    pydantic_settings
+
+[importlinter:contract:only-app-reads-settings]
+name = Only app reads settings
+type = forbidden
+source_modules =
+    findhub_tracker.services
+    findhub_tracker.persistence
+    findhub_tracker.adapters
+    findhub_tracker.domain
+forbidden_modules = findhub_tracker.app.settings
+# R09 passes plain values to the services instead.
+ignored_imports =
+    findhub_tracker.services.service -> findhub_tracker.app.settings
+
+[importlinter:contract:no-gateway]
+name = The tracker never imports the gateway (GPL boundary)
+type = forbidden
+source_modules = findhub_tracker
+forbidden_modules = findhub_gateway

@@ -14,11 +14,11 @@ from typing import Any
 import httpx
 import pytest
 
-from findhub_tracker import cli
-from findhub_tracker.cli import main
-from findhub_tracker.domain import DeviceInfo, LocationFix
-from findhub_tracker.settings import TrackerSettings
-from findhub_tracker.store import Store
+from findhub_tracker.app import cli, commands, wiring
+from findhub_tracker.app.cli import main
+from findhub_tracker.app.settings import TrackerSettings
+from findhub_tracker.domain.models import DeviceInfo, LocationFix
+from findhub_tracker.persistence.store import Store
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -132,7 +132,7 @@ async def test_bearer_token_reaches_the_gateway_but_never_the_heartbeat(
         healthchecks_url="https://hc.example/abc",
         database_url=f"sqlite:///{tmp_path / 't.db'}",
     )
-    task = asyncio.create_task(cli._run(settings))
+    task = asyncio.create_task(wiring.run_tracker(settings))
     async with asyncio.timeout(2):
         while not heartbeat_requests:  # noqa: ASYNC110
             await asyncio.sleep(0.01)
@@ -173,7 +173,7 @@ def test_history_since(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
 def test_export_csv(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["export", "--format", "csv"]) == 0
     rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
-    assert tuple(rows[0]) == cli._EXPORT_COLUMNS
+    assert tuple(rows[0]) == commands.EXPORT_COLUMNS
     assert len(rows) == 3
     assert {r["device_name"] for r in rows} == {"Keys", "Bag"}
 

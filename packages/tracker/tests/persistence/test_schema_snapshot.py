@@ -9,7 +9,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from findhub_tracker.db import make_engine
+from findhub_tracker.persistence.database import make_engine
 
 SNAPSHOT = Path(__file__).parent / "data" / "schema.txt"
 
