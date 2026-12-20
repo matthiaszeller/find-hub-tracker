@@ -13,4 +13,4 @@ max-complexity = 10
 max-args = 5
 
 [lint.per-file-ignores]
-"**/tests/**" = ["T20"]
+"**/tests/**" = ["T20", "TID252"]  # tests reach tests/fakes.py with ``..fakes``

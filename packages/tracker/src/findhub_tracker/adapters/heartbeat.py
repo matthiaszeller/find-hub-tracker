@@ -4,13 +4,17 @@ import logging
 
 import httpx
 
-_log = logging.getLogger("findhub_tracker.heartbeat")
+_TIMEOUT_S = 10
+
+_log = logging.getLogger(__name__)
 
 
 class Heartbeat:
     """Pings a monitoring URL after each cycle."""
 
-    def __init__(self, url: str, client: httpx.AsyncClient, *, timeout_s: float = 10) -> None:
+    def __init__(
+        self, url: str, client: httpx.AsyncClient, *, timeout_s: float = _TIMEOUT_S
+    ) -> None:
         self._url = url.rstrip("/")
         self._client = client
         self._timeout_s = timeout_s

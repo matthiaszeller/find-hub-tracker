@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 
 from findhub_tracker.app import commands
 from findhub_tracker.app.settings import TrackerSettings
-from findhub_tracker.app.wiring import run_tracker
+from findhub_tracker.app.wiring import build_gateway_client, run_tracker
 from findhub_tracker.errors import TrackerError
-from findhub_tracker.persistence.database import open_existing
+from findhub_tracker.persistence.database import SessionFactory, open_existing
 
 
 def _parse_time(text: str) -> datetime:
@@ -61,12 +61,22 @@ def _setup_logging(level: str) -> None:
             handler.formatter.converter = time.gmtime
 
 
+async def _status(
+    args: argparse.Namespace, settings: TrackerSettings, sessions: SessionFactory
+) -> int:
+    if args.no_gateway:
+        return await commands.status(sessions, None)
+    client = build_gateway_client(settings)
+    async with client:
+        return await commands.status(sessions, client)
+
+
 async def _read_only(args: argparse.Namespace, settings: TrackerSettings) -> int:
     """Run ``status``, ``history`` or ``export`` against an existing database."""
     async with open_existing(settings.database_url) as sessions:
         match args.command:
             case "status":
-                return await commands.status(settings, sessions, no_gateway=args.no_gateway)
+                return await _status(args, settings, sessions)
             case "history":
                 return await commands.history(sessions, args)
             case _:

@@ -5,7 +5,11 @@ import logging
 from typing import Any
 
 import pytest
-from fakes import (
+from findhub_contract import GatewayUnreachable, Health, HealthStatus
+
+from findhub_tracker.persistence.database import SessionFactory
+
+from ..fakes import (
     DEV,
     Env,
     FakeGateway,
@@ -14,9 +18,6 @@ from fakes import (
     report,
     result,
 )
-from findhub_contract import GatewayUnreachable, Health, HealthStatus
-
-from findhub_tracker.persistence.database import SessionFactory
 
 
 class TwoCycles(FakeGateway):
@@ -84,7 +85,7 @@ def _degraded() -> Health:
 async def test_probe_triggers_early_cycle(
     caplog: pytest.LogCaptureFixture, sessions: SessionFactory
 ) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.services.poll_cycle")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.cycle_report")
     gw = gateway_with(result(report()), health=[_degraded(), _degraded(), make_health()])
     env = Env(gw, sessions, poll_interval_s=30, retry_interval_s=0.01)
     stop = asyncio.Event()
@@ -95,7 +96,7 @@ async def test_probe_triggers_early_cycle(
         await task
     assert gw.health_calls == 4  # cycle, two probes (one degraded), then the early cycle
     messages = [
-        r.getMessage() for r in caplog.records if r.name == "findhub_tracker.services.poll_cycle"
+        r.getMessage() for r in caplog.records if r.name == "findhub_tracker.services.cycle_report"
     ]
     assert "cycle skipped: gateway degraded" in messages
     assert "cycle (early, gateway recovered): located=1 failed=0 new_fixes=1 events=0" in messages

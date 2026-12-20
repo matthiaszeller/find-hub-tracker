@@ -4,7 +4,7 @@ import logging
 
 from findhub_tracker.domain.notifications import Notification
 
-_log = logging.getLogger("findhub_tracker.notify")
+_log = logging.getLogger(__name__)
 
 
 class LogNotifier:

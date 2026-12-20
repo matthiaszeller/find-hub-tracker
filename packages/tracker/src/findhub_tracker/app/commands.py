@@ -7,13 +7,12 @@ import io
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from findhub_contract import GatewayClient, GatewayError
 
-from findhub_tracker.app.settings import TrackerSettings
-from findhub_tracker.app.wiring import gateway_token
 from findhub_tracker.domain.models import LocationFix, TrackedDevice
 from findhub_tracker.persistence import queries
 from findhub_tracker.persistence.database import SessionFactory
@@ -54,6 +53,13 @@ def _age(delta: timedelta) -> str:
     return f"{seconds // 86400}d{seconds % 86400 // 3600:02d}h"
 
 
+def _where_and_accuracy(fix: LocationFix) -> str:
+    """The position and accuracy part shared by ``status`` and ``history`` lines."""
+    where = f"{fix.latitude:.5f},{fix.longitude:.5f}" if fix.has_coordinates else "no coordinates"
+    accuracy = f"{fix.accuracy_m:.0f}m" if fix.accuracy_m is not None else "-"
+    return f"{where}  accuracy={accuracy}"
+
+
 def _out(text: str) -> None:
     sys.stdout.write(text + "\n")
 
@@ -62,26 +68,19 @@ def _err(text: str) -> None:
     sys.stderr.write(text + "\n")
 
 
-async def _gateway_line(settings: TrackerSettings) -> str:
+async def _gateway_line(client: GatewayClient) -> str:
     try:
-        async with (
-            asyncio.timeout(_HEALTH_TIMEOUT_S),
-            GatewayClient.from_url(
-                settings.gateway_url,
-                token=gateway_token(settings),
-                request_timeout_s=_HEALTH_TIMEOUT_S,
-            ) as client,
-        ):
+        async with asyncio.timeout(_HEALTH_TIMEOUT_S):
             health = await client.health()
     except GatewayError, TimeoutError:
         return "gateway: unreachable"
     return f"gateway: {health.status.value} (auth {health.auth.state.value})"
 
 
-async def status(settings: TrackerSettings, sessions: SessionFactory, *, no_gateway: bool) -> int:
-    """Print gateway health and the last fix per device."""
-    if not no_gateway:
-        _out(await _gateway_line(settings))
+async def status(sessions: SessionFactory, client: GatewayClient | None) -> int:
+    """Print gateway health (if a ``client`` is given) and the last fix per device."""
+    if client is not None:
+        _out(await _gateway_line(client))
     now = utcnow()
     async with sessions() as session:
         counts = await queries.count_fixes(session)
@@ -95,19 +94,22 @@ async def status(settings: TrackerSettings, sessions: SessionFactory, *, no_gate
         if fix is None:
             _out(f"{d.name}  {d.id}  no fixes  fixes={count}")
             continue
-        where = (
-            f"{fix.latitude:.5f},{fix.longitude:.5f}" if fix.has_coordinates else "no coordinates"
-        )
-        acc = f"{fix.accuracy_m:.0f}m" if fix.accuracy_m is not None else "-"
         _out(
             f"{d.name}  {d.id}  last={_iso(fix.observed_at)} ({_age(now - fix.observed_at)} ago)"
-            f"  {where}  accuracy={acc}  fixes={count}"
+            f"  {_where_and_accuracy(fix)}  fixes={count}"
         )
     return 0
 
 
-def _resolve(devices: Sequence[TrackedDevice], query: str) -> TrackedDevice | None:
-    """Find a device by exact id, else by unique case-insensitive name; report failures."""
+@dataclass(frozen=True)
+class _NoDevice:
+    """A device query that matched nothing usable, with the lines that explain why."""
+
+    lines: list[str]
+
+
+def _resolve(devices: Sequence[TrackedDevice], query: str) -> TrackedDevice | _NoDevice:
+    """Find a device by exact id, else by unique case-insensitive name."""
     for d in devices:
         if d.id == query:
             return d
@@ -116,10 +118,13 @@ def _resolve(devices: Sequence[TrackedDevice], query: str) -> TrackedDevice | No
         return matches[0]
     candidates = matches or list(devices)
     problem = "ambiguous device name" if matches else "unknown device"
-    _err(f"{problem}: {query!r}")
-    for d in candidates:
-        _err(f"  {d.name}  {d.id}")
-    return None
+    return _NoDevice([f"{problem}: {query!r}", *(f"  {d.name}  {d.id}" for d in candidates)])
+
+
+def _report_no_device(problem: _NoDevice) -> int:
+    for line in problem.lines:
+        _err(line)
+    return _EXIT_USAGE
 
 
 def _row(fix: LocationFix, names: dict[str, str]) -> dict[str, Any]:
@@ -152,18 +157,14 @@ async def history(sessions: SessionFactory, args: argparse.Namespace) -> int:
     """Print recent fixes of one device."""
     async with sessions() as session:
         device = _resolve(await queries.list_devices(session), args.device)
-        if device is None:
-            return _EXIT_USAGE
+        if isinstance(device, _NoDevice):
+            return _report_no_device(device)
         since = args.since
         if args.days is not None:
             since = utcnow() - timedelta(days=args.days)
         fixes = await queries.list_fixes(session, device.id, since=since, limit=args.limit)
     for fix in fixes:
-        where = (
-            f"{fix.latitude:.5f},{fix.longitude:.5f}" if fix.has_coordinates else "no coordinates"
-        )
-        acc = f"{fix.accuracy_m:.0f}m" if fix.accuracy_m is not None else "-"
-        _out(f"{_iso(fix.observed_at)}  {where}  accuracy={acc}  {fix.source}/{fix.status}")
+        _out(f"{_iso(fix.observed_at)}  {_where_and_accuracy(fix)}  {fix.source}/{fix.status}")
     return 0
 
 
@@ -174,8 +175,8 @@ async def export(sessions: SessionFactory, args: argparse.Namespace) -> int:
         device_id: str | None = None
         if args.device is not None:
             device = _resolve(devices, args.device)
-            if device is None:
-                return _EXIT_USAGE
+            if isinstance(device, _NoDevice):
+                return _report_no_device(device)
             device_id = device.id
         fixes = await queries.list_fixes(session, device_id, since=args.since, until=args.until)
     names = {d.id: d.name for d in devices}

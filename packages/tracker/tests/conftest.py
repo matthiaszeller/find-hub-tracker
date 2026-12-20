@@ -2,9 +2,7 @@
 
 import ipaddress
 import socket
-import sys
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -43,7 +41,3 @@ async def sessions() -> AsyncIterator[SessionFactory]:
     await create_schema(engine)
     yield create_session_factory(engine)
     await engine.dispose()
-
-
-# Make ``tests/fakes.py`` importable as ``fakes`` under ``--import-mode=importlib``.
-sys.path.insert(0, str(Path(__file__).parent))

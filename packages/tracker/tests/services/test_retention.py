@@ -3,11 +3,12 @@
 from datetime import datetime
 
 import pytest
-from fakes import Env, database_error, gateway_with, report, result
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from findhub_tracker.persistence import queries
 from findhub_tracker.persistence.database import SessionFactory
+
+from ..fakes import Env, database_error, gateway_with, report, result
 
 
 async def test_prune_runs_once_per_24h(

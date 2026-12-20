@@ -29,9 +29,14 @@ def build_notifier(settings: TrackerSettings) -> Notifier:
             return LogNotifier()
 
 
-def gateway_token(settings: TrackerSettings) -> str | None:
-    """The gateway bearer token as plain text, or ``None`` if unset."""
-    return settings.gateway_token.get_secret_value() if settings.gateway_token else None
+def build_gateway_client(settings: TrackerSettings) -> GatewayClient:
+    """Build the gateway client with the configured URL, token and locate timeout."""
+    token = settings.gateway_token.get_secret_value() if settings.gateway_token else None
+    return GatewayClient.from_url(
+        settings.gateway_url,
+        token=token,
+        locate_timeout_s=settings.locate_timeout_s,
+    )
 
 
 async def run_tracker(settings: TrackerSettings) -> None:
@@ -49,11 +54,7 @@ async def _serve(settings: TrackerSettings, sessions: SessionFactory) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    gateway = GatewayClient.from_url(
-        settings.gateway_url,
-        token=gateway_token(settings),
-        locate_timeout_s=settings.locate_timeout_s,
-    )
+    gateway = build_gateway_client(settings)
     # The heartbeat gets its own client: the bearer token must never reach its URL.
     async with gateway, httpx.AsyncClient() as http:
         heartbeat = (

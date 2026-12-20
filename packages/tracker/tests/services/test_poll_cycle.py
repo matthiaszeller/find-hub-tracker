@@ -5,19 +5,6 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
-from fakes import (
-    DEV,
-    T0,
-    Env,
-    FakeGateway,
-    RecordingHeartbeat,
-    RecordingNotifier,
-    database_error,
-    gateway_with,
-    make_health,
-    report,
-    result,
-)
 from findhub_contract import (
     AuthState,
     Device,
@@ -32,6 +19,20 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from findhub_tracker.domain.models import LocationFix, TrackedDevice
 from findhub_tracker.persistence import queries
 from findhub_tracker.persistence.database import SessionFactory
+
+from ..fakes import (
+    DEV,
+    T0,
+    Env,
+    FakeGateway,
+    RecordingNotifier,
+    database_error,
+    gateway_with,
+    make_health,
+    recording_heartbeat,
+    report,
+    result,
+)
 
 
 async def test_move_emits_one_notification(sessions: SessionFactory) -> None:
@@ -134,7 +135,7 @@ async def test_devices_failing_with_ok_health_alerts_then_recovers(
 async def test_cycle_summary_line(
     caplog: pytest.LogCaptureFixture, sessions: SessionFactory
 ) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.services.poll_cycle")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.cycle_report")
     env = Env(gateway_with(result(report())), sessions)
     r = await env.cycle.run()
     assert not r.skipped
@@ -153,7 +154,7 @@ async def test_cycle_summary_line(
 async def test_skipped_cycle_line(
     caplog: pytest.LogCaptureFixture, health: list[Any], reason: str, sessions: SessionFactory
 ) -> None:
-    caplog.set_level(logging.INFO, logger="findhub_tracker.services.poll_cycle")
+    caplog.set_level(logging.INFO, logger="findhub_tracker.services.cycle_report")
     r = await Env(gateway_with(result(report()), health=health), sessions).cycle.run()
     assert r.skipped
     lines = [m for m in (x.getMessage() for x in caplog.records) if m.startswith("cycle")]
@@ -208,13 +209,13 @@ async def test_failed_save_is_logged_and_unhealthy_but_not_a_locate_failure(
     sessions: SessionFactory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _fail_save(monkeypatch, database_error())
-    heartbeat = RecordingHeartbeat()
+    heartbeat, pinged = recording_heartbeat()
     env = Env(gateway_with(result(report())), sessions, heartbeat=heartbeat)
     reports = [await env.cycle.run() for _ in range(4)]
     assert [(r.located, r.failed, r.healthy) for r in reports] == [(0, 1, False)] * 4
     assert any("fixes failed" in rec.getMessage() and rec.exc_info for rec in caplog.records)
     assert env.notifier.sent == []  # no "Cannot locate"
-    assert heartbeat.pings == [False] * 4
+    assert pinged == ["http://heartbeat.invalid/fail"] * 4
     assert await env.fixes() == []
 
 

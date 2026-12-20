@@ -164,15 +164,16 @@ class RecordingNotifier:
             raise NotificationFailed("notifier failed")
 
 
-class RecordingHeartbeat(Heartbeat):
-    """A ``Heartbeat`` that records ``ok`` instead of calling out."""
+def recording_heartbeat() -> tuple[Heartbeat, list[str]]:
+    """A real ``Heartbeat`` over a mock transport, and the URLs it pinged."""
+    urls: list[str] = []
 
-    def __init__(self) -> None:
-        super().__init__("http://heartbeat.invalid", httpx.AsyncClient())
-        self.pings: list[bool] = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200)
 
-    async def ping(self, *, ok: bool) -> None:
-        self.pings.append(ok)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return Heartbeat("http://heartbeat.invalid", client), urls
 
 
 DEV = Device(id="d1", name="Phone")

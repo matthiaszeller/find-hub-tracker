@@ -9,7 +9,7 @@ from findhub_contract import Health
 from findhub_tracker.domain.events import DomainEvent
 from findhub_tracker.domain.health import is_healthy, is_locatable, skip_reason
 
-_log = logging.getLogger("findhub_tracker.services.poll_cycle")
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

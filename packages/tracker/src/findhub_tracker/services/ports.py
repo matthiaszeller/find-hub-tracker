@@ -6,7 +6,12 @@ from findhub_tracker.domain.notifications import Notification
 
 
 class Notifier(Protocol):
-    """Delivers notifications somewhere."""
+    """Delivers notifications somewhere.
+
+    The seam for a second notifier (push, mail) next to ``LogNotifier``, the only real
+    implementation today. Tests also pass a recording or failing notifier through it, which
+    ``LogNotifier`` cannot simulate.
+    """
 
     async def send(self, n: Notification) -> None:
         """Deliver one notification.
