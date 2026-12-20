@@ -1,6 +1,6 @@
 # Architecture overview
 
-Checked against `729f9b1`.
+Checked against `9ae2595`.
 
 Two long-running containers do the work. The **gateway** (`findhub_gateway`, GPL-3.0) is the
 only process that talks to Google Find Hub; it serves a small authenticated HTTP API. The
@@ -79,7 +79,7 @@ the gateway itself opened to FCM.
 | `chrome` | Local Chrome driven by selenium; why login cannot run in the gateway container | [`gateway.md`](gateway.md) |
 | `secrets` | `data/secrets/secrets.json`: Google credentials, written by `findhub-auth`, mounted read-write into the gateway (FCM may re-register). Never committed or logged | [`gateway.md`](gateway.md) |
 | `envfile` | `.env` (from `.env.example`): `GATEWAY_TOKEN`, `HEALTHCHECKS_URL` and the other settings, given to both containers by `env_file` | [`repo-layout.md`](../rewrite/repo-layout.md) |
-| `gw` | The `gateway` container, `findhub-gateway` (`findhub_gateway.app.server:main`, FastAPI): `/v1/health`, `/v1/devices`, `/v1/devices/{id}/locate`. No published port; only `/v1/health` is open, the rest needs the bearer token | [`gateway.md`](gateway.md), [`gateway-api.md`](../rewrite/gateway-api.md) |
+| `gw` | The `gateway` container, `findhub-gateway` (`findhub_gateway.app.server:main`, FastAPI): `/v1/health`, `/v1/devices`, `/v1/devices/{id}/locate`. No published port; the bearer token is required only when `GATEWAY_TOKEN` is set (`/v1/health` is always open); unset means all routes are open | [`gateway.md`](gateway.md), [`gateway-api.md`](../rewrite/gateway-api.md) |
 | `tr` | The `tracker` container, `findhub-tracker run` (`findhub_tracker.app.cli:main`): polls, stores, notifies. Reaches the gateway only through `GatewayClient` | [`tracker.md`](tracker.md), [`contract.md`](contract.md) |
 | `cli` | `findhub-tracker status`, `history`, `export`, run with `docker compose exec` in the tracker container; reads the database and, for `status`, `/v1/health` | [`tracker.md`](tracker.md) |
 | `db` | `data/tracker/tracker.db` (bind mount): the `devices` and `fixes` tables. Personal location data | [`tracker.md`](tracker.md) |
@@ -101,9 +101,10 @@ diagram for its part.
 2. [**The client crosses the boundary**](contract.md#one-call-across-the-boundary):
    `GatewayClient.locate` sends the authenticated request, applies its own timeout and turns
    a problem response into a typed error or a `LocateResult`.
-3. [**The gateway answers**](gateway.md#locate-request): the route asks Google for the
-   location, waits for the push result within the locate timeout and returns a contract model
-   or a problem code.
+3. [**The gateway answers**](gateway.md#locate-request): the route calls
+   `LocateService.locate`, which calls the fork through `GoogleBackend`, waits for the push
+   result within the locate timeout and returns a contract model or a problem code. That
+   diagram draws two callers to show coalescing; the tracker is Caller A.
 
 After step 3 the answer travels back up: the tracker stores the fixes, applies the alert
 rules, notifies and pings the heartbeat (all in step 1's page).

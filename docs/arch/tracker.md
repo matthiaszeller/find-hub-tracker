@@ -1,17 +1,17 @@
 # Map: `findhub_tracker` (packages/tracker)
 
-Checked against `729f9b1`. Numbers and import graph: `make stats`. Judgement and history:
+Checked against `9ae2595`. Numbers and import graph: `make stats`. Judgement and history:
 `docs/refactor/`. Overview of all packages: [overview.md](overview.md); the HTTP client the
 tracker uses and its timeouts: [contract.md](contract.md).
 
-## 1. Purpose
+## Purpose
 
 The tracker polls the gateway on a fixed schedule (over HTTP, through `findhub_contract`),
 stores every location fix in SQLite, and turns movement and health changes into notifications
 and a heartbeat ping. It also offers read-only CLI views (`status`, `history`, `export`) of that
 history. It never imports `findhub_gateway` (GPL boundary, enforced by import-linter and ruff).
 
-## 2. Layers and modules
+## Layers and modules
 
 Layers follow `packages/tracker/.importlinter`: a layer may import only from layers below it,
 and `persistence` and `adapters` do not import each other. Only `app` reads settings
@@ -65,6 +65,7 @@ flowchart TB
     app -->|"read-only CLI calls queries directly"| persistence
     app -->|"Heartbeat, LogNotifier"| adapters
     app -->|"models, HealthRules"| domain
+    app -->|"GatewayClient, settings bounds"| ext_contract
     services -->|"queries, SessionFactory"| persistence
     services -->|"Heartbeat, concrete, no port"| adapters
     services -->|"rules, events, models"| domain
@@ -104,7 +105,7 @@ re-export), and tests (they mirror the tree). `errors` is used by `app.cli`,
 | `domain.notifications` | event to message mapping and priority | `Notification`, `notification_for` |
 | `domain.geo` | great-circle distance | `haversine_m` |
 
-## 3. Transactions and health, in prose
+## Transactions and health, in prose
 
 - **Network first, then one write.** A cycle makes all its HTTP calls (health, devices, every
   locate) before it touches the database. `PollCycle._save` then upserts the devices, reads
@@ -163,10 +164,12 @@ sequenceDiagram
             GatewayClient-->>PollCycle: LocateResult, or GatewayError
         end
         Note right of PollCycle: an unexpected exception becomes tracker_error for that device
-        critical _save: one write transaction, after all network calls
+        critical _save (private): one write transaction, after all network calls
             PollCycle->>DB: upsert_devices(devices)
-            PollCycle->>DB: find_last_fix(with_coordinates) per located device
-            PollCycle->>DB: save_fixes(fixes)
+            loop each located device
+                PollCycle->>DB: find_last_fix(with_coordinates)
+                PollCycle->>DB: save_fixes(fixes)
+            end
         option SQLAlchemyError
             Note right of PollCycle: nothing stored, located devices count as failed, rules see nothing
         end
@@ -175,9 +178,11 @@ sequenceDiagram
             Note right of PollCycle: on_locate_ok then detect_movement(previous, newest) gives Moved
         end
     end
-    Note right of PollCycle: finally, also on exception or cancellation
-    loop each decided event
-        PollCycle->>Notifier: send(notification_for(event))
+    rect rgb(240, 240, 240)
+        Note right of PollCycle: finally, also on exception or cancellation
+        loop each decided event
+            PollCycle->>Notifier: send(notification_for(event))
+        end
     end
     PollCycle->>Retention: prune_if_due(at)
     Retention->>DB: prune_fixes(cutoff) own transaction, at most every 24 h
@@ -219,6 +224,7 @@ stateDiagram-v2
         Unhealthy --> Unhealthy : unhealthy again, n plus 1
         Unhealthy --> Down : n reaches gateway_down_after_cycles / GatewayDown
         Unhealthy --> Up : cycle fine, silent
+        Unhealthy --> Up : auth not ok, count reset
         Down --> Up : locatable and devices listed / GatewayRecovered
         --
         [*] --> LocateOk
@@ -240,10 +246,10 @@ Reading it:
 - **Availability region.** `Unhealthy` counts consecutive cycles; the first one records
   `down_since`. An auth-required cycle sets the count back to zero without leaving `Down`. A
   `Down` gateway that stays unhealthy stays `Down` without a second alert.
-- **Locate region** (one per device). Codes marked `HEALTH_PATH` in `LOCATE_POLICY`
-  (`auth_required`, `push_unavailable`) change nothing here; the health region owns them.
-  `ALERT_NOW` codes are `unauthorized` and `decrypt_failed`. Every other code counts, unknown
-  ones too. A failing device stays `Failing` on further errors without a new alert.
+- **Locate region** (one per device). Codes with policy `HEALTH_PATH` change nothing here; the
+  health region owns them. `ALERT_NOW` codes fail at the first occurrence. Every other code
+  counts, unknown ones too. Which code has which policy:
+  [contract.md](contract.md#problem-codes-and-what-the-tracker-does-with-them). A failing device stays `Failing` on further errors without a new alert.
 - **Restart.** All three regions start fresh, so an alert can repeat.
 
 ## Stored data

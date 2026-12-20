@@ -119,7 +119,7 @@ Gateway:
 | `PUSH_STARTUP_GRACE_S` | `60` | Grace period before the watchdog acts |
 | `PUSH_NUDGE_AFTER_S` | `60` | Push listener down this long: nudge it |
 | `PUSH_RESTART_AFTER_S` | `180` | Down this long: restart it |
-| `PUSH_RESTART_TIMEOUT_S` | `30` | Timeout for one listener restart |
+| `PUSH_RESTART_TIMEOUT_S` | `30` | Timeout for one listener restart, and for the backend start |
 | `PUSH_RESTART_BACKOFF_MAX_S` | `600` | Maximum backoff between restarts |
 | `PUSH_EXIT_AFTER_S` | `900` | Down this long: exit so compose restarts the container |
 | `LOG_LEVEL` | `INFO` | Log level |

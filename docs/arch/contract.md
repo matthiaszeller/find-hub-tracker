@@ -1,6 +1,6 @@
 # Map: `contract` (`packages/contract/src/findhub_contract/`)
 
-Checked against `729f9b1`. The HTTP contract itself (paths, JSON, auth) is in
+Checked against `9ae2595`. The HTTP contract itself (paths, JSON, auth) is in
 [`docs/rewrite/gateway-api.md`](../rewrite/gateway-api.md).
 
 ## Purpose
@@ -19,7 +19,7 @@ its `__all__`).
 | module | responsibility | key public names |
 |---|---|---|
 | `models` | Wire models, `UtcDateTime`, problem codes and statuses, locate timeout bounds | `Device`, `DeviceList`, `LocateRequest`, `LocateResult`, `LocationReport`, `Health`, `AuthHealth`, `PushHealth`, `Problem`, `ProblemCode`, `PROBLEM_STATUS`, `PROBLEM_TYPE_BASE`, `DEFAULT_LOCATE_TIMEOUT_S`, `MIN_LOCATE_TIMEOUT_S`, `MAX_LOCATE_TIMEOUT_S` |
-| `errors` | The one client-side exception | `GatewayError`, `GatewayUnreachable`, `UNREACHABLE_CODE`, `BAD_RESPONSE_CODE` |
+| `errors` | `GatewayError`, its no-response subclass, the two client-side codes | `GatewayError`, `GatewayUnreachable`, `UNREACHABLE_CODE`, `BAD_RESPONSE_CODE` |
 | `client` | Async client for `health`, `devices`, `locate`; maps transport and HTTP failures to `errors` | `GatewayClient`, `DEFAULT_REQUEST_TIMEOUT_S` |
 
 Import direction: `client` imports `errors` and `models`; `errors` and `models` import nothing
@@ -61,7 +61,7 @@ sequenceDiagram
     participant C as GatewayClient
     participant G as Gateway v1
     P->>C: locate device_id
-    Note over C: read timeout = max of locate_timeout_s + 10 and the base read timeout
+    Note over C: read timeout = max of locate_timeout_s plus the 10 s margin and DEFAULT_REQUEST_TIMEOUT_S
     C->>G: POST devices/id/locate with timeout_s
     Note over G: waits at most timeout_s, 5 to 120, default 65, then answers 504 locate_timeout
     alt 200 and the body validates
@@ -80,7 +80,7 @@ sequenceDiagram
         C-->>P: raise GatewayUnreachable, code unreachable, status None
     end
     Note over P: locate_policy of e.code, see the table below
-    Note over C,G: health returns a 503 whose body is a valid Health. Only a 503 with a Problem body raises
+    Note over C,G: health returns a 200 or 503 with a valid Health body. Anything else raises as above
 ```
 
 The client's own read timeout is deliberately longer than the gateway's wait, so the gateway's
@@ -104,14 +104,14 @@ rules own it. Problem titles are not part of the contract.
 | `unauthorized` | [gateway](gateway.md#where-each-problem-code-is-raised) | 401 | `ALERT_NOW` | Missing or wrong bearer token |
 | `device_not_found` | [gateway](gateway.md#where-each-problem-code-is-raised) | 404 | `COUNT_AND_REFRESH` | Unknown device id |
 | `invalid_request` | [gateway](gateway.md#where-each-problem-code-is-raised) | 422 | `COUNT` | Bad body or parameter |
-| `upstream_error` | [gateway](gateway.md#where-each-problem-code-is-raised) | 502 | `COUNT` | Google's API returned an error |
+| `upstream_error` | [gateway](gateway.md#where-each-problem-code-is-raised) | 502 | `COUNT` | Google's API returned an error or answered too slowly |
 | `auth_required` | [gateway](gateway.md#where-each-problem-code-is-raised) | 503 | `HEALTH_PATH` | Google login is missing or expired |
 | `push_unavailable` | [gateway](gateway.md#where-each-problem-code-is-raised) | 503 | `HEALTH_PATH` | Push listener is down, the watchdog restarts it |
-| `locate_timeout` | [gateway](gateway.md#where-each-problem-code-is-raised) | 504 | `COUNT` | No location reply within `timeout_s` |
+| `locate_timeout` | [gateway](gateway.md#where-each-problem-code-is-raised) | 504 | `COUNT` | No location reply in time; the title names the limit that fired (see [gateway](gateway.md#where-each-problem-code-is-raised)) |
 | `decrypt_failed` | [gateway](gateway.md#where-each-problem-code-is-raised) | 500 | `ALERT_NOW` | Reply could not be decrypted |
 | `internal_error` | [gateway](gateway.md#where-each-problem-code-is-raised) | 500 | `COUNT` | Anything else in the gateway |
 | `unreachable` | client: `GatewayClient._send` raises `GatewayUnreachable` | none | `COUNT` | No response: connection error or client read timeout |
-| `bad_response` | client: `_parse`, `_error_for`, `_bad_response` | status of the response, or none | `COUNT` | A response arrived but its body is not what the API promises |
+| `bad_response` | client: `_parse`, `_error_for`, `_bad_response` | status of the response | `COUNT` | A response arrived but its body is not what the API promises |
 | `tracker_error` | tracker: `PollCycle` wraps an unexpected exception from one device's locate | none | `COUNT` | A bug in the tracker's own locate handling, not from the gateway |
 
 Unknown code (a future gateway) → `COUNT` (`locate_policy`).
@@ -124,7 +124,9 @@ Unknown code (a future gateway) → `COUNT` (`locate_policy`).
   reads.
 - `tracker_error` is the tracker's code but travels in a `GatewayError`, so one `except` and one
   policy table cover it.
-- `health()` can return on a 503 (valid `Health` body); a 503 problem such as `auth_required`
-  raises instead.
+- `health()`: a 200 or 503 with a valid `Health` body is returned; anything else raises as in the
+  branches above.
 
 ## Owner notes
+
+(none yet: add "I don't get this part" notes here.)

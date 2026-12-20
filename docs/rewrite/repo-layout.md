@@ -3,7 +3,7 @@
 One repository, a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)
 with three packages and two container images. What runs where and how each package is built
 is in [`docs/arch/`](../arch/overview.md); this page keeps what only it covers: the workspace
-tree, compose, host login and file locations. Checked against `729f9b1`.
+tree, compose, host login and file locations. Checked against `9ae2595`.
 
 ```
 find-hub-tracker/
@@ -34,6 +34,7 @@ find-hub-tracker/
 │   │   ├── scripts/          #   sync_fork.py, capture_fixtures.py
 │   │   ├── src/findhub_gateway/
 │   │   │   ├── api/ app/ services/ google/   # layers; see docs/arch/gateway.md
+│   │   │   ├── demo.py errors.py clock.py    # demo backend, ProblemError, utcnow
 │   │   │   └── _vendor/gfmy/ #   GoogleFindMy-HA protocol files, copied UNCHANGED
 │   │   └── tests/
 │   │
@@ -41,7 +42,8 @@ find-hub-tracker/
 │       ├── pyproject.toml
 │       ├── Dockerfile        #   copies only contract and tracker: no gateway code
 │       ├── src/findhub_tracker/
-│       │   └── app/ adapters/ services/ domain/ persistence/   # see docs/arch/tracker.md
+│       │   ├── app/ adapters/ services/ domain/ persistence/   # see docs/arch/tracker.md
+│       │   └── errors.py
 │       └── tests/            #   a fake gateway on httpx.MockTransport; no network
 │
 └── data/                     # git-ignored; bind-mounted by compose
@@ -92,7 +94,7 @@ Updating the fork: see "Updating the vendored fork" in the README.
   healthy: a gateway down for auth must not stop the tracker from alerting).
 - Plain Docker does not restart a container just because it is unhealthy. The gateway's watchdog
   first nudges and restarts the push listener itself and, if it stays down for
-  `PUSH_EXIT_AFTER_S` (default 15 minutes), exits the process; `restart: unless-stopped` then
+  `PUSH_EXIT_AFTER_S`, exits the process; `restart: unless-stopped` then
   restarts the container.
 
 ## Host-side auth

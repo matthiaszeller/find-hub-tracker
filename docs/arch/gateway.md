@@ -1,6 +1,6 @@
 # Map: `findhub_gateway` (`packages/gateway/src/findhub_gateway/`, without `_vendor/`)
 
-Checked against `729f9b1`.
+Checked against `9ae2595`.
 
 The gateway is the only process that talks to Google Find Hub. It serves the `/v1` HTTP
 contract ([`gateway-api.md`](../rewrite/gateway-api.md); wire models and problem codes are owned
@@ -16,12 +16,12 @@ ones below it.
 
 | Layer | Modules | Responsibility |
 |---|---|---|
-| `app` | `app.server`, `app.auth_cli`, `app.wiring`, `app.settings` | Process entry and CLI. `wiring` is the one place that reads `GatewaySettings` and builds the objects; `server` runs uvicorn and owns `give_up`. |
+| `app` | `app.server`, `app.auth_cli`, `app.wiring`, `app.settings` | Process entry and CLI. `server.main` reads what it needs to serve (log level, token, host, port) and owns `give_up`; `wiring` builds every object. |
 | `api` | `api.app`, `api.routes`, `api.problems`, `api.security` | HTTP only: three routes, bearer-token dependency, RFC 9457 rendering. Builds nothing. |
 | `google` | `google.backend`, `google.bootstrap`, `google.error_map`, `google.fcm`, `google.login`, `google.mapping`, `google.session` | The adapter around the fork. Implements the ports of `services`. `bootstrap` is the only code that loads the fork. |
 | `demo` | `demo` | `DemoBackend`, served when `GATEWAY_BACKEND=fake`. |
 | `services` | `services.ports`, `services.devices`, `services.locate`, `services.watchdog`, `services.health`, `services.runtime` | Use cases with no FastAPI and no fork: device cache, locate coalescing, push watchdog, health body, start and stop of the background work. `ports` holds `Backend`, `PushChannel`, `PushStatus`, `PushSnapshot`. |
-| `errors` | `errors` | `ProblemError` (one problem code) and `locate_timeout`, the one builder of both `locate_timeout` titles. |
+| `errors` | `errors` | `ProblemError` (one problem code) and `locate_timeout`, the one builder of every `locate_timeout` title (three call sites). |
 | `clock` | `clock` | `utcnow`. |
 
 Outside `src/`: `scripts/sync_fork.py` (copies and verifies `_vendor/`) and
@@ -52,7 +52,7 @@ flowchart TB
         google_bootstrap["google.bootstrap<br/>load_fork, fork_module"]
         google_error_map["google.error_map<br/>map_exception"]
         google_fcm["google.fcm<br/>FcmPushChannel, ReceiverProxy"]
-        google_login["google.login<br/>host login steps"]
+        google_login["google.login<br/>prepare_fork, sign_in, finish_login"]
         google_mapping["google.mapping<br/>fork rows to contract models"]
         google_session["google.session<br/>GoogleSession, read_auth_state"]
     end
@@ -74,38 +74,36 @@ flowchart TB
         clock_mod["clock<br/>utcnow"]
     end
     vendor["_vendor<br/>GPL fork copy, no __init__"]
+    ext_contract["findhub_contract<br/>external, wire models and problem codes"]
 
-    app_server -->|"serves"| api_app
-    app_wiring -->|"builds"| google_backend
-    app_wiring -->|"builds"| google_fcm
-    app_wiring -->|"builds"| google_session
-    app_wiring -->|"builds"| demo_backend
-    app_wiring -->|"builds"| services_runtime
-    app_wiring --> clock_mod
-    app_auth_cli --> google_login
-    app_auth_cli --> google_session
-    app_auth_cli --> errors_mod
-    api_app --> services_runtime
-    api_routes --> services_runtime
-    api_routes --> services_health
-    api_problems --> errors_mod
-    api_security --> errors_mod
-    google_backend -->|"implements Backend"| services_ports
-    google_fcm -->|"implements PushChannel"| services_ports
-    demo_backend -->|"implements Backend"| services_ports
-    google_backend --> errors_mod
-    services_devices --> errors_mod
-    services_locate --> errors_mod
-    services_locate --> clock_mod
-    services_watchdog --> clock_mod
+    app -->|"serves"| api
+    app -->|"builds"| google
+    app -->|"builds"| demo
+    app -->|"builds"| services
+    app --> errors
+    app --> clock
+    api --> services
+    api --> errors
+    google -->|"implements Backend, PushChannel"| services
+    google --> errors
+    demo -->|"implements Backend"| services
+    services --> errors
+    services --> clock
+    app --> ext_contract
+    api --> ext_contract
+    google --> ext_contract
+    demo --> ext_contract
+    services --> ext_contract
+    errors --> ext_contract
     google_bootstrap -.->|"importlib, sys.modules"| vendor
 ```
 
 Reading it:
 
-- `findhub_contract` is imported by almost every module and is left out; see the
-  [contract map](contract.md). Third parties: `fastapi` only in `api` and `app`, `uvicorn` in
-  `app.server`, `aiohttp` in `google`.
+- Edges are between layers (an edge from a subgraph means some module in it imports the other
+  layer), except the dashed one. `findhub_contract` is external and drawn once with the layers
+  that import it; see the [contract map](contract.md). Third parties: `fastapi` only in `api`
+  (import-linter also allows `app`), `uvicorn` in `app.server`, `aiohttp` in `google`.
 - Ports point inward: `services.ports` defines `Backend` and `PushChannel`; `google` and `demo`
   implement them, `services` never imports either.
 - **The fork door.** Nothing statically imports `_vendor/` (it has no `__init__`, so the layer
@@ -115,6 +113,7 @@ Reading it:
   `fork_module("<dotted>")`. `app`, `api`, `demo`, `services`, `errors` and `clock` may not
   import `google.bootstrap`; `app` reaches `google` only through its package.
 - `google.login` calls private fork functions on purpose; it is the one place that does.
+- The fork is process-global: `load_fork` sets `GOOGLEFINDMY_SECRETS_PATH`, registers the fork in `sys.modules`, and the receiver provider is a module global.
 
 ## Process lifecycle
 
@@ -145,9 +144,9 @@ sequenceDiagram
     alt auth is not ok
         B-->>R: warning and return, push_channel() stays None
     else auth is ok
-        B->>C: sets _push_started, then start()
+        B->>C: sets _push_started (private), then start()
         C->>F: session.open(): load_fork in a thread, file cache, HTTP session
-        C->>F: _setup_fcm_receiver (shielded), register ReceiverProxy as provider
+        C->>F: _setup_fcm_receiver (private, shielded), register ReceiverProxy as provider
     end
     Note over R,B: a start that fails or times out is logged, never raised
     R->>WD: check_once(), then create_task(run())
@@ -172,8 +171,8 @@ sequenceDiagram
   `None`.
 - **Surprise: auth state is read once.** `secrets.json` is read at `start`; after `findhub-auth`
   the gateway must be restarted (see the host login below).
-- A stop that cancels a start in progress leaves the fork's receiver setup running;
-  `FcmPushChannel.stop` waits for it, bounded, and stops what it built.
+- A start cut off by its timeout leaves the fork's receiver setup running; the next `stop`
+  (restart or shutdown) waits for it, bounded, and stops what it built.
 
 ## Locate request
 
@@ -206,7 +205,7 @@ sequenceDiagram
     Note over LS: first caller creates the shared task, waiters=1. A waits on shield(task) within its own timeout_s
     B->>LS: locate(device_id, timeout_s)
     Note over LS: B joins the running task, waiters=2, own deadline
-    Note over LS: task: asyncio.timeout(MAX_LOCATE_TIMEOUT_S) around semaphore (max_concurrent_locates) and backend call
+    Note over LS: task _run (private): asyncio.timeout(MAX_LOCATE_TIMEOUT_S) around semaphore (max_concurrent_locates) and backend call
     LS->>GB: locate(device_id, name)
     GB->>RP: begin(device_id)
     GB->>FG: get_location_data_for_device(...)
@@ -216,12 +215,14 @@ sequenceDiagram
     alt rows empty
         GB->>RP: push_seen(device_id)
         Note over GB: seen: empty reports. Not seen: locate_timeout, no push within LOCATION_REQUEST_TIMEOUT_S
+    else rows
+        Note over GB: mapped reports
     else fork raises
         Note over GB: map_exception gives a ProblemError and may lower auth. push_unavailable then reaches LS
         LS->>WD: report_failure(), wakes the watchdog
     end
-    GB-->>LS: reports, or ProblemError
     Note over LS: B deadline passes first: locate_timeout within 20 s for B only, waiters=1, task continues
+    GB-->>LS: reports, or ProblemError
     LS-->>A: LocateResult, deduplicated, newest first
     opt last waiter leaves before the task is done
         LS->>LS: task.cancel()
@@ -232,8 +233,7 @@ sequenceDiagram
   is per device and is only right because of that.
 - **Surprise: three deadlines, smallest wins.** The caller's `timeout_s`, the shared task's
   `MAX_LOCATE_TIMEOUT_S` (queueing for the semaphore counts), and the fork's own
-  `LOCATION_REQUEST_TIMEOUT_S`. With defaults the fork's 30 s fires before the caller's 65 s.
-  All `locate_timeout` titles come from `errors.locate_timeout`, which writes the limit that
+  `LOCATION_REQUEST_TIMEOUT_S`. All `locate_timeout` titles come from `errors.locate_timeout`, which writes the limit that
   fired ("within 20 s", "within 30 s", "within 120 s").
 - **Surprise: the not-ready refusal does not wake the watchdog.** Only a `push_unavailable`
   raised inside the shared task calls `report_failure`.
@@ -372,4 +372,13 @@ Derived from: the files named in the table. Meaning and HTTP status of each code
 The first matching rule of `map_exception` wins; the fork's exception classes are looked up by
 name once per loaded fork.
 
+## Public interface
+
+- **HTTP**: the three `/v1` routes, [`gateway-api.md`](../rewrite/gateway-api.md).
+- **Settings**: `GatewaySettings` in `app/settings.py` (defaults) and the env table in the
+  [README](../../README.md).
+- **`findhub-auth`** flags and exit codes: the host login diagram above.
+
 ## Owner notes
+
+(none yet: add "I don't get this part" notes here.)
