@@ -98,8 +98,8 @@ Per phase:
    `implementer` fixes accepted points on the same branch.
 3. Architect reads both reports and the diff (full diff when risk is high), then
    fast-forwards `dev` (rebase first if `dev` moved) and deletes the branch.
-4. After a wave (one package, or a few phases), the owner reviews `dev` and
-   fast-forwards `main`; tag it `refactor/wN`.
+4. After a wave (one package, or a few phases), the owner reviews `dev`. `main` is
+   fast-forwarded and tagged `refactor-v2` only once the refactor is finished.
 
 ### G. Close out
 

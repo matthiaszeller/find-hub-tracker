@@ -27,7 +27,7 @@ architect assigns every task directly.
 | `refactor/rNN-<slug>` | one phase, cut from `dev` | its implementer or chore, which commits there |
 | `legacy` | pre-rewrite code | fixed |
 | `rewrite/pNN`, `rewrite-v1` | rewrite v1 phases and result | fixed |
-| `refactor/wN`, `refactor-v2` | refactor waves and result | owner, on `main` |
+| `refactor-v2` | refactor result (no per-wave tags) | owner, on `main` |
 
 Rules for subagents: commit only on your own `refactor/*` branch; never commit to,
 switch to, reset or push `main` or `dev`; never push at all. Only the owner pushes.

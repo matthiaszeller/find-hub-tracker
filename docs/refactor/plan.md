@@ -50,7 +50,7 @@ names are not pinned.
 | R13 | Gateway host login out of the CLI                       | G-04                     | implementer | high | R10        | R11, R12 (other files) |
 | R14 | Close out                                               | workflow step G          | architect + chore | low | all | —           |
 
-Waves (owner reviews `dev`, fast-forwards `main`, tags `refactor/wN`):
+Waves (owner reviews `dev` after each; `main` is fast-forwarded and tagged `refactor-v2` only at the end):
 **W0** R01–R04 (bugs and safety net) · **W1** R05 (contract) · **W2** R06–R09 (tracker) and
 **W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14.
 
