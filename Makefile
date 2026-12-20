@@ -22,7 +22,7 @@ test:
 imports:
 	@set -e; for cfg in packages/*/.importlinter; do \
 		[ -e "$$cfg" ] || continue; \
-		echo "lint-imports $$cfg"; uv run lint-imports --config "$$cfg"; \
+		echo "lint-imports $$cfg"; uv run lint-imports "$$cfg"; \
 	done
 
 check: lint imports types test
