@@ -206,7 +206,8 @@ stored rows) unchanged.
 used by the heartbeat and the cycle (the test-only third variant goes). The poll cycle, the
 scheduling loop and retention are separate (`services/poll_cycle.py`, `scheduler.py`,
 `retention.py`); no function over the ruff limits, and the R06 ignores for them are removed. Only
-the outermost loop catches `Exception`, and it logs. **Behaviour changes** none.
+the outermost loop catches `Exception`, and it logs. Prune catches `SQLAlchemyError` like the
+cycle's save (R07 review). **Behaviour changes** none.
 
 ### R09 — Tracker wiring, notifier, CLI
 
