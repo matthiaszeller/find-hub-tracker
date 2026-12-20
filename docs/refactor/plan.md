@@ -253,7 +253,7 @@ round trip pass unchanged.
 `google/error_map.py` only maps, without side effects (G-05, G-09). Each timeout is set once, by
 the layer that owns it; the adapter's device-list timeout that never fires goes; the
 fork-limit `locate_timeout` message reads the fork's own constant instead of a hard-coded "30 s"
-(G-07). `map_exception` fits the C901 limit and its R10 ignore is removed. G-11's small items, including unregistering the fork's receiver provider in
+(G-07). G-03's remainder (R11 review): wiring builds the push channel and hands it in, `GoogleBackend(session, channel)`, with a started flag behind `push_channel()`. `map_exception` fits the C901 limit and its R10 ignore is removed. G-11's small items, including unregistering the fork's receiver provider in
 `FcmPushChannel.stop`. From the R03 review: a start cancelled by its timeout must not leave a
 half-built fork receiver running (the channel keeps a handle it can stop), and the watchdog must
 still escalate to `down` / give-up when a backend has no push channel after a failed start. From
