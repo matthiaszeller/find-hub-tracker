@@ -21,7 +21,6 @@ from findhub_tracker.heartbeat import Heartbeat
 from findhub_tracker.notify import build_notifier
 from findhub_tracker.service import TrackerService, utcnow
 from findhub_tracker.settings import TrackerSettings
-from findhub_tracker.source import GatewaySource
 from findhub_tracker.store import Store
 
 _HEALTH_TIMEOUT_S = 5.0
@@ -123,15 +122,16 @@ async def _run(settings: TrackerSettings) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    async with (
-        GatewayClient(settings.gateway_url, token=_token(settings)) as client,
-        httpx.AsyncClient() as http,
-    ):
+    gateway = GatewayClient.from_url(
+        settings.gateway_url, token=_token(settings), locate_timeout_s=settings.locate_timeout_s
+    )
+    # The heartbeat gets its own client: the bearer token must never reach its URL.
+    async with gateway, httpx.AsyncClient() as http:
         heartbeat = (
             Heartbeat(settings.healthchecks_url, http) if settings.healthchecks_url else None
         )
         service = TrackerService(
-            source=GatewaySource(client, locate_timeout_s=settings.locate_timeout_s),
+            client=gateway,
             store=store,
             notifier=build_notifier(settings),
             heartbeat=heartbeat,
@@ -144,7 +144,7 @@ async def _gateway_line(settings: TrackerSettings) -> str:
     try:
         async with (
             asyncio.timeout(_HEALTH_TIMEOUT_S),
-            GatewayClient(
+            GatewayClient.from_url(
                 settings.gateway_url, token=_token(settings), request_timeout_s=_HEALTH_TIMEOUT_S
             ) as client,
         ):

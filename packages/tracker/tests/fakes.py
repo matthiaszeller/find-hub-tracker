@@ -1,16 +1,23 @@
-"""Shared test doubles: scripted source, recording notifier, fixed clock."""
+"""Shared test doubles: scripted gateway, recording notifier, fixed clock."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import httpx
 from findhub_contract import (
+    PROBLEM_STATUS,
+    PROBLEM_TYPE_BASE,
     AuthHealth,
     AuthState,
     Device,
+    DeviceList,
+    GatewayClient,
+    GatewayError,
+    GatewayUnreachable,
     Health,
     HealthStatus,
     LocateResult,
+    Problem,
     PushHealth,
 )
 
@@ -51,18 +58,18 @@ def make_health(status: HealthStatus = HealthStatus.OK, auth: AuthState = AuthSt
 type Scripted[T] = list[T | Exception]
 
 
-def _next[T](script: Scripted[T], index: int) -> T:
-    item = script[min(index, len(script) - 1)]
-    if isinstance(item, Exception):
-        raise item
-    return item
+def _next[T](script: Scripted[T], index: int) -> T | Exception:
+    return script[min(index, len(script) - 1)]
 
 
-class FakeSource:
-    """A ``LocationSource`` scripted per cycle.
+class FakeGateway:
+    """A scripted gateway: an ``httpx.MockTransport`` handler that speaks the HTTP contract.
 
     Each script is a list indexed by the call number (cycle); the last entry repeats.
-    An entry that is an exception is raised. ``locate_results`` maps a device id to its script.
+    ``locate_results`` maps a device id to its script. A script entry is a body (``Health``,
+    device list, ``LocateResult``) or an exception: a ``GatewayUnreachable`` becomes a
+    connection error, any other ``GatewayError`` a problem response with that code, and
+    anything else is raised out of the transport as it is.
     """
 
     def __init__(
@@ -80,21 +87,58 @@ class FakeSource:
         self.refresh_flags: list[bool] = []
         self.locate_calls: dict[str, int] = {}
 
-    async def health(self) -> Health:
+    def client(self) -> GatewayClient:
+        """A real ``GatewayClient`` whose requests are answered by this fake."""
+        http = httpx.AsyncClient(transport=httpx.MockTransport(self), base_url="http://gw/v1/")
+        return GatewayClient(http)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/v1/")
+        if path == "health":
+            return self._respond(self.next_health())
+        if path == "devices":
+            refresh = request.url.params.get("refresh") == "true"
+            return self._respond(self._next_devices(refresh=refresh))
+        device_id = path.removeprefix("devices/").removesuffix("/locate")
+        return self._respond(self._next_locate(device_id))
+
+    def next_health(self) -> Health | Exception:
+        """The scripted answer to the next ``GET /health``."""
         i = self.health_calls
         self.health_calls += 1
         return _next(self._health, i)
 
-    async def devices(self, *, refresh: bool = False) -> list[Device]:
+    def _next_devices(self, *, refresh: bool) -> list[Device] | Exception:
         self.refresh_flags.append(refresh)
         i = self.devices_calls
         self.devices_calls += 1
         return _next(self._devices, i)
 
-    async def locate(self, device_id: str) -> LocateResult:
+    def _next_locate(self, device_id: str) -> LocateResult | Exception:
         i = self.locate_calls.get(device_id, 0)
         self.locate_calls[device_id] = i + 1
         return _next(self._locate[device_id], i)
+
+    @staticmethod
+    def _respond(item: object) -> httpx.Response:
+        match item:
+            case GatewayUnreachable():
+                raise httpx.ConnectError("scripted: gateway unreachable")
+            case GatewayError(code=code):
+                status = next((st for c, st in PROBLEM_STATUS.items() if c == code), 500)
+                body = Problem(
+                    type=PROBLEM_TYPE_BASE + code, title=code, status=status, code=code
+                ).model_dump(mode="json")
+                return httpx.Response(status, json=body)
+            case Exception():
+                raise item
+            case Health():
+                return httpx.Response(200, json=item.model_dump(mode="json"))
+            case LocateResult():
+                return httpx.Response(200, json=item.model_dump(mode="json"))
+            case list():
+                return httpx.Response(200, json=DeviceList(devices=item).model_dump(mode="json"))
+        raise AssertionError(f"unscriptable item: {item!r}")
 
 
 class RecordingNotifier:

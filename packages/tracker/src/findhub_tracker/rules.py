@@ -5,7 +5,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Final
 
-from findhub_contract import UNREACHABLE_CODE, AuthState, Health, HealthStatus, ProblemCode
+from findhub_contract import (
+    BAD_RESPONSE_CODE,
+    UNREACHABLE_CODE,
+    AuthState,
+    Health,
+    HealthStatus,
+    ProblemCode,
+)
 
 from findhub_tracker.domain import (
     AuthRequired,
@@ -38,7 +45,7 @@ class LocatePolicy(StrEnum):
 TRACKER_ERROR_CODE: Final = "tracker_error"
 
 # One row per ``ProblemCode`` (see "Errors" in gateway-api.md) plus the client-side
-# ``unreachable`` and the tracker's own ``tracker_error``.
+# ``unreachable`` and ``bad_response`` and the tracker's own ``tracker_error``.
 # Codes not listed here are unknown future codes and count.
 LOCATE_POLICY: Final[Mapping[str, LocatePolicy]] = {
     ProblemCode.UNAUTHORIZED: LocatePolicy.ALERT_NOW,
@@ -51,6 +58,7 @@ LOCATE_POLICY: Final[Mapping[str, LocatePolicy]] = {
     ProblemCode.DECRYPT_FAILED: LocatePolicy.ALERT_NOW,
     ProblemCode.INTERNAL_ERROR: LocatePolicy.COUNT,
     UNREACHABLE_CODE: LocatePolicy.COUNT,
+    BAD_RESPONSE_CODE: LocatePolicy.COUNT,
     TRACKER_ERROR_CODE: LocatePolicy.COUNT,
 }
 

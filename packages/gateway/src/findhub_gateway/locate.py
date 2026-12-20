@@ -16,7 +16,7 @@ from findhub_contract import (
 
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.push import utcnow
 
 log = logging.getLogger(__name__)
@@ -30,8 +30,8 @@ def _normalise(reports: list[LocationReport]) -> list[LocationReport]:
     return sorted(unique, key=lambda r: r.observed_at, reverse=True)
 
 
-def _timeout_error(timeout_s: int) -> GatewayError:
-    return GatewayError(
+def _timeout_error(timeout_s: int) -> ProblemError:
+    return ProblemError(
         ProblemCode.LOCATE_TIMEOUT,
         "Google accepted the request but no push arrived.",
         title=f"No location reply within {timeout_s} s",
@@ -64,10 +64,10 @@ class LocateService:
     async def locate(self, device_id: str, timeout_s: int) -> LocateResult:
         requested_at = self._now()
         if self._backend.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
+            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         device = await self._catalog.get(device_id)
         if not self._push_ready():
-            raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")
+            raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")
 
         key = device.id
         task = self._inflight.get(key)
@@ -105,7 +105,7 @@ class LocateService:
             del self._inflight[key]
             self._waiters.pop(key, None)
         exc = None if task.cancelled() else task.exception()
-        if exc is not None and not isinstance(exc, GatewayError):
+        if exc is not None and not isinstance(exc, ProblemError):
             log.error("locate failed", exc_info=exc)
 
     async def _run(self, device: Device) -> list[LocationReport]:

@@ -1,20 +1,23 @@
 """CLI tests: ``main([...])`` against a temp SQLite file."""
 
+import asyncio
+import contextlib
 import csv
-import functools
 import io
 import json
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
-from findhub_contract import GatewayClient
 
 from findhub_tracker import cli
 from findhub_tracker.cli import main
 from findhub_tracker.domain import DeviceInfo, LocationFix
+from findhub_tracker.settings import TrackerSettings
 from findhub_tracker.store import Store
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -34,6 +37,30 @@ def _fix(device_id: str, at: datetime, lat: float | None = 52.5) -> LocationFix:
         semantic_label=None,
         battery_pct=80,
     )
+
+
+HEALTH_BODY = {
+    "status": "ok",
+    "version": "1",
+    "auth": {"state": "ok"},
+    "push": {"connected": True},
+}
+
+
+def _serve_http(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    gateway: Callable[[httpx.Request], httpx.Response],
+    other: Callable[[httpx.Request], httpx.Response] = lambda r: httpx.Response(200),
+) -> None:
+    """Answer every httpx client the CLI builds from a handler: the gateway's has a base URL."""
+    real = httpx.AsyncClient
+
+    def build(**kwargs: Any) -> httpx.AsyncClient:
+        handler = gateway if kwargs.get("base_url") else other
+        return real(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", build)
 
 
 @pytest.fixture
@@ -68,8 +95,7 @@ def test_status_gateway_unreachable(
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    transport = httpx.MockTransport(refuse)
-    monkeypatch.setattr(cli, "GatewayClient", functools.partial(GatewayClient, transport=transport))
+    _serve_http(monkeypatch, gateway=refuse)
     assert main(["status"]) == 0
     assert "gateway: unreachable" in capsys.readouterr().out
 
@@ -77,16 +103,47 @@ def test_status_gateway_unreachable(
 def test_status_gateway_ok(
     db: Store, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    body = {
-        "status": "ok",
-        "version": "1",
-        "auth": {"state": "ok"},
-        "push": {"connected": True},
-    }
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json=body))
-    monkeypatch.setattr(cli, "GatewayClient", functools.partial(GatewayClient, transport=transport))
+    _serve_http(monkeypatch, gateway=lambda r: httpx.Response(200, json=HEALTH_BODY))
     assert main(["status"]) == 0
     assert "gateway: ok (auth ok)" in capsys.readouterr().out
+
+
+async def test_bearer_token_reaches_the_gateway_but_never_the_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway_requests: list[httpx.Request] = []
+    heartbeat_requests: list[httpx.Request] = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        gateway_requests.append(request)
+        if request.url.path.endswith("/health"):
+            return httpx.Response(200, json=HEALTH_BODY)
+        return httpx.Response(200, json={"devices": []})
+
+    def heartbeat(request: httpx.Request) -> httpx.Response:
+        heartbeat_requests.append(request)
+        return httpx.Response(200)
+
+    _serve_http(monkeypatch, gateway=gateway, other=heartbeat)
+    settings = TrackerSettings(
+        _env_file=None,
+        gateway_url="http://gw/v1",
+        gateway_token="s3cret",  # type: ignore[arg-type]
+        healthchecks_url="https://hc.example/abc",
+        database_url=f"sqlite:///{tmp_path / 't.db'}",
+    )
+    task = asyncio.create_task(cli._run(settings))
+    async with asyncio.timeout(2):
+        while not heartbeat_requests:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert all(r.url.host == "gw" for r in gateway_requests)
+    assert {r.headers.get("authorization") for r in gateway_requests} == {"Bearer s3cret"}
+    assert all(r.url.host == "hc.example" for r in heartbeat_requests)
+    assert [str(r.url) for r in heartbeat_requests] == ["https://hc.example/abc"]
+    assert "authorization" not in heartbeat_requests[0].headers
 
 
 def test_history_by_name(db: Store, capsys: pytest.CaptureFixture[str]) -> None:

@@ -23,7 +23,7 @@ from findhub_contract import (
 import findhub_gateway
 from findhub_gateway.backend import Backend
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError, problem_response
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError, problem_response
 from findhub_gateway.health import compose_health
 from findhub_gateway.locate import LocateService
 from findhub_gateway.push import PushWatchdog
@@ -85,10 +85,10 @@ def create_app(
         if scheme.lower() != "bearer" or not secrets.compare_digest(
             supplied.encode(), token.encode()
         ):
-            raise GatewayError(ProblemCode.UNAUTHORIZED, "Missing or invalid bearer token")
+            raise ProblemError(ProblemCode.UNAUTHORIZED, "Missing or invalid bearer token")
 
-    @app.exception_handler(GatewayError)
-    async def _gateway_error(_: Request, exc: GatewayError) -> JSONResponse:
+    @app.exception_handler(ProblemError)
+    async def _problem_error(_: Request, exc: ProblemError) -> JSONResponse:
         return problem_response(exc)
 
     @app.exception_handler(RequestValidationError)
@@ -96,12 +96,12 @@ def create_app(
         detail = "; ".join(
             f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
         )
-        return problem_response(GatewayError(ProblemCode.INVALID_REQUEST, detail))
+        return problem_response(ProblemError(ProblemCode.INVALID_REQUEST, detail))
 
     @app.exception_handler(Exception)
     async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
         log.error("unhandled error", exc_info=exc)
-        return problem_response(GatewayError(ProblemCode.INTERNAL_ERROR))
+        return problem_response(ProblemError(ProblemCode.INTERNAL_ERROR))
 
     public = APIRouter(prefix="/v1")
     private = APIRouter(prefix="/v1", dependencies=[Depends(require_token)])
@@ -117,7 +117,7 @@ def create_app(
     @private.get("/devices", response_model=DeviceList)
     async def devices(refresh: bool = False) -> DeviceList:
         if backend.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
+            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         return DeviceList(devices=await catalog.list(refresh=refresh))
 
     @private.post("/devices/{device_id}/locate", response_model=LocateResult)

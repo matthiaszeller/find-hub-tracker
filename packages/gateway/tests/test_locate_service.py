@@ -11,7 +11,7 @@ from findhub_contract import (
     ReportStatus,
 )
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.fake import FakeGoogle
 from findhub_gateway.locate import LocateService
 
@@ -77,7 +77,7 @@ async def test_queued_call_times_out() -> None:
     svc = make(fake, cap=1)
     first = asyncio.create_task(svc.locate("a", 5))
     await asyncio.sleep(0.02)
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await svc.locate("b", 1)
     assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
     await first
@@ -94,7 +94,7 @@ async def test_joiner_outlives_creator_timeout() -> None:
     await asyncio.sleep(0.02)
     joiner = await svc.locate("d1", 3)
     assert len(joiner.reports) == 1
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await first
     assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
     assert exc.value.title == "No location reply within 1 s"
@@ -108,7 +108,7 @@ async def test_creator_succeeds_when_joiner_times_out() -> None:
     svc = make(fake)
     creator = asyncio.create_task(svc.locate("d1", 3))
     await asyncio.sleep(0.02)
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await svc.locate("d1", 1)
     assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
     assert exc.value.title == "No location reply within 1 s"
@@ -147,20 +147,20 @@ async def test_shared_task_cancelled_when_last_waiter_leaves() -> None:
 async def test_backend_error_propagates_to_all() -> None:
     fake = FakeGoogle([Device(id="d1", name="Keys")])
     fake.delay_s["d1"] = 0.02
-    fake.error["d1"] = GatewayError(ProblemCode.DECRYPT_FAILED, "bad key")
+    fake.error["d1"] = ProblemError(ProblemCode.DECRYPT_FAILED, "bad key")
     svc = make(fake)
     outcomes = await asyncio.gather(
         svc.locate("d1", 5), svc.locate("d1", 5), return_exceptions=True
     )
     for o in outcomes:
-        assert isinstance(o, GatewayError)
+        assert isinstance(o, ProblemError)
         assert o.code is ProblemCode.DECRYPT_FAILED
     assert svc.in_flight() == 0
 
 
 async def test_unknown_device() -> None:
     svc = make(FakeGoogle([]))
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await svc.locate("nope", 5)
     assert exc.value.code is ProblemCode.DEVICE_NOT_FOUND
 
@@ -168,11 +168,11 @@ async def test_unknown_device() -> None:
 async def test_push_not_ready_and_auth() -> None:
     fake = FakeGoogle([Device(id="d1", name="Keys")])
     svc = make(fake, ready=False)
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await svc.locate("d1", 5)
     assert exc.value.code is ProblemCode.PUSH_UNAVAILABLE
     fake.state = AuthState.REVOKED
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await svc.locate("d1", 5)
     assert exc.value.code is ProblemCode.AUTH_REQUIRED
     assert fake.locate_calls == {}

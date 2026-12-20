@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from findhub_contract import (
     AuthState,
     Device,
+    GatewayClient,
     GatewayError,
     Health,
     HealthStatus,
@@ -27,7 +28,6 @@ from findhub_tracker.rules import (
     movement,
 )
 from findhub_tracker.settings import TrackerSettings
-from findhub_tracker.source import LocationSource
 from findhub_tracker.store import Store
 
 _log = logging.getLogger(__name__)
@@ -88,14 +88,14 @@ class TrackerService:
     def __init__(
         self,
         *,
-        source: LocationSource,
+        client: GatewayClient,
         store: Store,
         notifier: Notifier,
         heartbeat: Heartbeat | None,
         settings: TrackerSettings,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
-        self._source = source
+        self._client = client
         self._store = store
         self._notifier = notifier
         self._heartbeat = heartbeat
@@ -137,7 +137,7 @@ class TrackerService:
             can_locate = locatable(health)
             if can_locate:
                 try:
-                    devices = await self._source.devices(refresh=self._refresh_devices)
+                    devices = await self._client.devices(refresh=self._refresh_devices)
                     self._refresh_devices = False
                 except GatewayError as e:
                     _log.warning("listing devices failed", exc_info=True)
@@ -253,7 +253,7 @@ class TrackerService:
                 return False
             try:
                 async with asyncio.timeout(remaining):
-                    health = await self._source.health()
+                    health = await self._client.health()
             except TimeoutError:
                 return False
             except Exception as e:
@@ -265,7 +265,7 @@ class TrackerService:
 
     async def _health(self) -> Health | None:
         try:
-            return await self._source.health()
+            return await self._client.health()
         except GatewayError:
             _log.warning("gateway health check failed", exc_info=True)
             return None
@@ -277,7 +277,7 @@ class TrackerService:
         async def one(device_id: str) -> None:
             async with sem:
                 try:
-                    outcomes[device_id] = await self._source.locate(device_id)
+                    outcomes[device_id] = await self._client.locate(device_id)
                 except GatewayError as e:
                     _log.warning("locate %s failed: %s", device_id, e.code)
                     outcomes[device_id] = e

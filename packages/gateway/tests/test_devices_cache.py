@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from findhub_contract import Device, ProblemCode
 from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.fake import FakeGoogle
 
 
@@ -54,7 +54,7 @@ async def test_get_miss_forces_one_refresh() -> None:
     fake.devices.append(Device(id="b", name="B"))
     assert (await cat.get("b")).name == "B"
     assert fake.list_calls == 2
-    with pytest.raises(GatewayError) as ei:
+    with pytest.raises(ProblemError) as ei:
         await cat.get("zzz")
     assert ei.value.code is ProblemCode.DEVICE_NOT_FOUND
     assert fake.list_calls == 3
@@ -64,16 +64,16 @@ async def test_timeout_maps_to_upstream_error() -> None:
     fake = FakeGoogle()
     fake.devices_delay_s = 1
     cat = make(fake, Clock(), timeout_s=0.01)
-    with pytest.raises(GatewayError) as ei:
+    with pytest.raises(ProblemError) as ei:
         await cat.list()
     assert ei.value.code is ProblemCode.UPSTREAM_ERROR
 
 
 async def test_backend_error_not_cached() -> None:
     fake = FakeGoogle()
-    fake.devices_error = GatewayError(ProblemCode.UPSTREAM_ERROR)
+    fake.devices_error = ProblemError(ProblemCode.UPSTREAM_ERROR)
     cat = make(fake, Clock())
-    with pytest.raises(GatewayError):
+    with pytest.raises(ProblemError):
         await cat.list()
     fake.devices_error = None
     assert await cat.list() == []

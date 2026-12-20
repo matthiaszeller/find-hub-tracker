@@ -7,7 +7,7 @@ from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
@@ -77,11 +77,11 @@ class GoogleBackend:
         return self._channel if self.auth_state() is AuthState.OK else None
 
     async def list_devices(self) -> list[Device]:
-        """List devices from Google; every failure maps to a ``GatewayError``."""
+        """List devices from Google; every failure maps to a ``ProblemError``."""
         if self.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
+            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         if not self._session.is_open:
-            raise GatewayError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
+            raise ProblemError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
         try:
             async with asyncio.timeout(self._settings.devices_timeout_s):
                 return await fetch_devices(self._session.http, self._session.cache)
@@ -96,7 +96,7 @@ class GoogleBackend:
         """
         channel = self._channel
         if channel is None or self.auth_state() is not AuthState.OK:
-            raise GatewayError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
+            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         try:
             proxy = channel.proxy
             proxy.begin(device_id)
@@ -110,13 +110,13 @@ class GoogleBackend:
             )
         except PushNotStartedError as exc:
             self._on_push_failure()
-            raise GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started") from exc
+            raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started") from exc
         except Exception as exc:
             raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
         if not rows:
             if proxy.push_seen(device_id):
                 return []
-            raise GatewayError(ProblemCode.LOCATE_TIMEOUT, "accepted, no push within 30 s")
+            raise ProblemError(ProblemCode.LOCATE_TIMEOUT, "accepted, no push within 30 s")
         reports = (report_from_row(row) for row in rows)
         return [report for report in reports if report is not None]
 

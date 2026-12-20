@@ -11,7 +11,7 @@ heartbeat ping. It also offers read-only CLI views (`status`, `history`, `export
 
 ## 2. Modules
 
-12 modules, flat, 1148 source lines. "Layer" says what the module is today in rubric terms.
+11 modules, flat, 1148 source lines. "Layer" says what the module is today in rubric terms.
 
 | module | responsibility | key public names | layer today |
 |---|---|---|---|
@@ -21,7 +21,6 @@ heartbeat ping. It also offers read-only CLI views (`status`, `history`, `export
 | `service` | one poll cycle and the fixed-rate loop with early-retry probing | `TrackerService`, `CycleReport`, `utcnow` | services |
 | `notify` | notification type, `Notifier` protocol, log backend, event-to-message mapping, factory | `Notification`, `Notifier`, `LogNotifier`, `notification_for`, `build_notifier` | mixed: domain mapping + adapter + wiring |
 | `heartbeat` | Healthchecks-style GET ping, errors swallowed | `Heartbeat` | adapters |
-| `source` | protocol for the gateway and its `GatewayClient` implementation | `LocationSource`, `GatewaySource` | adapters |
 | `db` | SQLAlchemy Core tables, `UtcDateTime` type, engine + schema creation | `metadata`, `devices_table`, `fixes_table`, `UtcDateTime`, `make_engine` | adapters (persistence) |
 | `store` | synchronous repository over the Core tables | `Store` | adapters (persistence) |
 | `settings` | env-var configuration | `TrackerSettings` | app |
@@ -41,19 +40,19 @@ flowchart LR
       service
     end
     subgraph adapters
-      source; store; db; heartbeat; notify
+      store; db; heartbeat; notify
     end
     subgraph domain_
       domain; rules; geo
     end
-    cli --> service & source & store & heartbeat & notify & settings & domain
-    service --> source & store & heartbeat & notify & rules & settings & domain
+    cli --> service & store & heartbeat & notify & settings & domain
+    service --> store & heartbeat & notify & rules & settings & domain
     notify --> domain & settings
     store --> db & domain
     rules --> domain & geo
 ```
 
-`findhub_contract` is imported by `cli`, `domain`, `rules`, `service`, `settings`, `source`.
+`findhub_contract` is imported by `cli`, `domain`, `rules`, `service`, `settings`.
 Third-party: `sqlalchemy` (`db`, `store`; incl. `dialects.postgresql` and `dialects.sqlite`),
 `httpx` (`cli`, `heartbeat`), `pydantic`/`pydantic_settings` (`settings`). Declared deps
 (`pyproject.toml`): `findhub-contract`, `sqlalchemy>=2.1`, `pydantic-settings`, `httpx`; no `aiosqlite`.
@@ -84,20 +83,20 @@ candidates to stderr and exits 2. Output format of these commands is behaviour-p
 **(a) Startup.** `cli.main` (`cli.py:256`) parses args, builds `TrackerSettings()`, calls `_setup_logging`
 (UTC timestamps, httpx quiet). `run` → `asyncio.run(_run(settings))` (`cli.py:120`): `Store.from_url` in a
 thread (creates dir, engine, schema), signal handlers set an `asyncio.Event`, opens `GatewayClient` and a
-separate `httpx.AsyncClient` (heartbeat only), builds `GatewaySource`, `build_notifier(settings)`,
+separate `httpx.AsyncClient` (heartbeat only), gives the service the `GatewayClient`, `build_notifier(settings)`,
 optional `Heartbeat`, then `TrackerService(...)`; the service itself builds `HealthRules` from settings
 (`service.py:85`). `TrackerService.run_forever(stop)` (`service.py:174`) runs `run_cycle` at a fixed rate;
 any exception is logged and pings heartbeat `fail`. After a skipped cycle, `_probe_until` polls
-`source.health()` every `retry_interval_s`; once `locatable`, the next cycle starts at once (`early=True`).
+`client.health()` every `retry_interval_s`; once `locatable`, the next cycle starts at once (`early=True`).
 
 **(b) One poll cycle** — `TrackerService.run_cycle` (`service.py:91`, 82 lines, complexity 15):
 1. `_maybe_prune(at)`: first cycle, then every 24 h (`_PRUNE_EVERY`), `Store.prune` in a thread.
 2. `_health()` → `Health | None` (gateway errors become `None`). `healthy` = status OK and auth OK.
-3. If `rules.locatable(health)`: `source.devices()`; a `GatewayError` sets `devices_error` and `healthy=False`.
+3. If `rules.locatable(health)`: `client.devices(refresh=...)`; a `GatewayError` sets `devices_error` and `healthy=False`.
 4. `HealthRules.on_cycle_health(health, at, devices_error=...)` → `AuthRequired/Restored`, `GatewayDown/Recovered`.
 5. Contract `Device` → `DeviceInfo` (built inline, `service.py:121`) → `Store.upsert_devices` in a thread.
-6. `_locate_all`: `TaskGroup` + `Semaphore(locate_concurrency)`; each `GatewaySource.locate` →
-   `GatewayClient.locate(id, timeout_s=...)`; `GatewayError` is kept as the outcome value.
+6. `_locate_all`: `TaskGroup` + `Semaphore(locate_concurrency)`; each
+   `GatewayClient.locate(id)` (its default timeout is `locate_timeout_s`); `GatewayError` is kept as the outcome value.
 7. Per device: error → `HealthRules.on_locate_error` (counts only `_COUNTED_CODES`, alerts at once on
    `decrypt_failed`); success → `_persist`: `fix_from_report` per report, then in one thread call
    `Store.last_fix(with_coordinates=True)` and `Store.save_fixes`; `rules.movement(prev, newest_with_coords)`
@@ -138,8 +137,8 @@ and prints status/auth or `unreachable`. Then `Store.fix_counts()`, `Store.devic
 3. The store is sync and opens its own transactions while everything around it is async; reading
    the previous fix and saving new ones are two transactions inside one thread call.
 4. Postgres support exists only in `Store._insert`; settings, docs and compose are SQLite-only.
-5. `GatewaySource` forwards three calls and adds only the locate timeout; it and `LogNotifier`
-   explicitly subclass their `Protocol`s. `FakeSource` in tests is the second implementation.
+5. `LogNotifier` explicitly subclasses its `Protocol`. The service uses `GatewayClient` directly;
+   tests drive a real client over `httpx.MockTransport` with a scripted `FakeGateway`.
 6. `TrackerService` receives collaborators but builds `HealthRules` itself and reads `settings`
    inside its methods; `notify.build_notifier` also reads settings. `cli` imports `utcnow` from `service`.
 7. `HealthRules` state is in memory only: a restart can re-send an alert; prune timing resets too.

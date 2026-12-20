@@ -49,7 +49,6 @@ find-hub-tracker/
 │       ├── src/findhub_tracker/
 │       │   ├── settings.py   #   one typed settings object, built once in cli.py
 │       │   ├── domain.py     #   pure dataclasses: LocationFix, Moved, SourceDown, …
-│       │   ├── source.py     #   LocationSource protocol + GatewaySource (wraps GatewayClient)
 │       │   ├── db.py         #   SQLAlchemy Core tables + engine setup
 │       │   ├── store.py      #   save_fixes, last_fix, history, prune; rows <-> domain dataclasses
 │       │   ├── rules.py      #   pure: (prev, cur) -> events; battery rules later
@@ -57,7 +56,7 @@ find-hub-tracker/
 │       │   ├── heartbeat.py  #   optional Healthchecks ping after each cycle
 │       │   ├── service.py    #   asyncio loop: poll -> store -> rules -> notifier; prune timer
 │       │   └── cli.py        #   run | status | history | export
-│       └── tests/            #   use a FakeSource; no gateway or network needed
+│       └── tests/            #   a FakeGateway on httpx.MockTransport; no gateway or network needed
 │
 └── data/                     # git-ignored; bind-mounted by compose
     ├── secrets/secrets.json  #   written by findhub-auth on the host; gateway mounts it read-write
@@ -72,8 +71,8 @@ find-hub-tracker/
 - **gateway** holds everything Google-specific and everything GPL. Its only
   output is the contract.
 - **tracker** holds everything that is yours: scheduling, history, rules,
-  notifications. It depends on the `LocationSource` protocol, not on HTTP, so
-  its tests run with a fake source.
+  notifications. It uses the contract's `GatewayClient` directly; its tests
+  run it on a fake gateway over `httpx.MockTransport`.
 
 ## Notifications
 

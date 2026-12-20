@@ -185,6 +185,7 @@ POLICY_ROWS = [
     ("decrypt_failed", LocatePolicy.ALERT_NOW),
     ("internal_error", LocatePolicy.COUNT),
     ("unreachable", LocatePolicy.COUNT),
+    ("bad_response", LocatePolicy.COUNT),
     ("tracker_error", LocatePolicy.COUNT),
     ("some_future_code", LocatePolicy.COUNT),
 ]

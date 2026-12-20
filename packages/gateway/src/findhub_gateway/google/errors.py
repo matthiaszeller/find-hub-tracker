@@ -8,7 +8,7 @@ from importlib import import_module
 import aiohttp
 from findhub_contract import AuthState, ProblemCode
 
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.google.bootstrap import fork_module
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,8 +27,8 @@ def map_exception(
     exc: BaseException,
     on_auth_lost: Callable[[AuthState], None],
     on_push_failure: Callable[[], None],
-) -> GatewayError:
-    """Translate an exception raised by the fork into a ``GatewayError``.
+) -> ProblemError:
+    """Translate an exception raised by the fork into a ``ProblemError``.
 
     First match wins. ``asyncio.CancelledError`` is re-raised. Side effects: push problems
     call ``on_push_failure``; credential problems call ``on_auth_lost`` with the new state
@@ -37,18 +37,18 @@ def map_exception(
     """
     if isinstance(exc, asyncio.CancelledError):
         raise exc
-    if isinstance(exc, GatewayError):
+    if isinstance(exc, ProblemError):
         return exc
 
     not_accepted = fork_module(_LOCATION_REQUEST).LocationRequestNotAcceptedError
     if isinstance(exc, not_accepted):
         if getattr(exc, "stage", None) in _PUSH_STAGES:
             on_push_failure()
-            return GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener has no FCM token")
-        return GatewayError(ProblemCode.UPSTREAM_ERROR, f"locate not accepted: {exc.stage}")
+            return ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener has no FCM token")
+        return ProblemError(ProblemCode.UPSTREAM_ERROR, f"locate not accepted: {exc.stage}")
     if isinstance(exc, RuntimeError) and "FCM receiver provider" in str(exc):
         on_push_failure()
-        return GatewayError(ProblemCode.PUSH_UNAVAILABLE, "push listener is not registered")
+        return ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener is not registered")
 
     auth_failed = (
         *_attrs("NovaApi.nova_request", "NovaAuthPermanentError"),
@@ -59,13 +59,13 @@ def map_exception(
     if isinstance(exc, auth_failed):
         on_auth_lost(AuthState.REVOKED)
         detail = f"Google rejected the credentials. {AUTH_REQUIRED_DETAIL}"
-        return GatewayError(ProblemCode.AUTH_REQUIRED, detail)
+        return ProblemError(ProblemCode.AUTH_REQUIRED, detail)
     if isinstance(exc, _attrs(_DECRYPT, "SharedKeyMissingError")):
         on_auth_lost(AuthState.INCOMPLETE)
         detail = f"the shared key is missing. {AUTH_REQUIRED_DETAIL}"
-        return GatewayError(ProblemCode.AUTH_REQUIRED, detail)
+        return ProblemError(ProblemCode.AUTH_REQUIRED, detail)
     if isinstance(exc, _attrs(_DECRYPT, "DecryptionError")):
-        return GatewayError(ProblemCode.DECRYPT_FAILED, type(exc).__name__)
+        return ProblemError(ProblemCode.DECRYPT_FAILED, type(exc).__name__)
 
     upstream = (
         *_attrs(_DECRYPT, "OwnerKeyLookupTransientError"),
@@ -75,11 +75,11 @@ def map_exception(
         aiohttp.ClientError,
     )
     if isinstance(exc, TimeoutError):
-        return GatewayError(ProblemCode.UPSTREAM_ERROR, "upstream request timed out")
+        return ProblemError(ProblemCode.UPSTREAM_ERROR, "upstream request timed out")
     if isinstance(exc, upstream):
-        return GatewayError(ProblemCode.UPSTREAM_ERROR, type(exc).__name__)
+        return ProblemError(ProblemCode.UPSTREAM_ERROR, type(exc).__name__)
     if isinstance(exc, _attrs("exceptions", "MissingTokenCacheError", "MissingNamespaceError")):
-        return GatewayError(ProblemCode.INTERNAL_ERROR, type(exc).__name__)
+        return ProblemError(ProblemCode.INTERNAL_ERROR, type(exc).__name__)
 
     _LOGGER.error("unmapped exception from the Google code", exc_info=exc)
-    return GatewayError(ProblemCode.INTERNAL_ERROR)
+    return ProblemError(ProblemCode.INTERNAL_ERROR)

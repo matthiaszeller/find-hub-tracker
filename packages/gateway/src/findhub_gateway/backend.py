@@ -8,7 +8,7 @@ from findhub_gateway.push import PushChannel
 
 
 class Backend(Protocol):
-    """What the API needs from Google. Methods raise ``errors.GatewayError`` only."""
+    """What the API needs from Google. Methods raise ``errors.ProblemError`` only."""
 
     async def start(self) -> None: ...
 

@@ -2,20 +2,21 @@
 
 from typing import Final
 
-from findhub_contract.models import Problem, ProblemCode
-
 UNREACHABLE_CODE: Final = "unreachable"
+BAD_RESPONSE_CODE: Final = "bad_response"
 
 
 class GatewayError(Exception):
-    """Base class for all errors raised by :class:`findhub_contract.client.GatewayClient`.
+    """A problem reported by the gateway, or a response the client cannot use.
 
-    Each subclass corresponds to one problem code from the gateway API. The
-    tracker's health rules match on ``code``, so the string value matters.
+    There is one class for every problem; callers switch on ``code``. ``code`` is a
+    ``ProblemCode`` value from the gateway API, or one of two client-side codes the gateway
+    never sends: ``"bad_response"`` (a response arrived but its body does not parse) and
+    ``"unreachable"`` (no response arrived; see :class:`GatewayUnreachable`).
 
     Attributes:
-        code: Problem code, such as ``"device_not_found"`` or ``"unreachable"``.
-        status: HTTP status of the response, or ``None`` for client-side errors.
+        code: Problem code, such as ``"device_not_found"``.
+        status: HTTP status of the response, or ``None`` if no response arrived.
         title: Short human-readable summary; defaults to ``code``.
         detail: Optional longer explanation.
     """
@@ -48,44 +49,8 @@ class GatewayError(Exception):
         super().__init__(f"{code}: {self.title}" + (f" ({detail})" if detail else ""))
 
 
-class Unauthorized(GatewayError):
-    """``unauthorized`` (401): missing or wrong bearer token."""
-
-
-class DeviceNotFound(GatewayError):
-    """``device_not_found`` (404): the requested device is not known to the gateway."""
-
-
-class InvalidRequest(GatewayError):
-    """``invalid_request`` (422): the request parameters or body are invalid."""
-
-
-class UpstreamError(GatewayError):
-    """``upstream_error`` (502): the upstream Google Find Hub service failed."""
-
-
-class AuthRequired(GatewayError):
-    """``auth_required`` (503): the gateway has no usable Google credentials."""
-
-
-class PushUnavailable(GatewayError):
-    """``push_unavailable`` (503): the gateway's push channel is not available."""
-
-
-class LocateTimeout(GatewayError):
-    """``locate_timeout`` (504): the gateway's locate wait expired before a fix arrived."""
-
-
-class DecryptFailed(GatewayError):
-    """``decrypt_failed`` (500): location data could not be decrypted."""
-
-
-class InternalError(GatewayError):
-    """``internal_error`` (500): unexpected failure inside the gateway."""
-
-
 class GatewayUnreachable(GatewayError):
-    """Transport error, client-side timeout, or a response that is not a problem body.
+    """No usable response arrived: transport error or client-side timeout.
 
     Raised client-side only; the gateway never sends this code.
     """
@@ -98,30 +63,3 @@ class GatewayUnreachable(GatewayError):
             detail: Optional longer explanation, such as the transport error text.
         """
         super().__init__(UNREACHABLE_CODE, title=title, detail=detail)
-
-
-_BY_CODE: dict[str, type[GatewayError]] = {
-    ProblemCode.UNAUTHORIZED: Unauthorized,
-    ProblemCode.DEVICE_NOT_FOUND: DeviceNotFound,
-    ProblemCode.INVALID_REQUEST: InvalidRequest,
-    ProblemCode.UPSTREAM_ERROR: UpstreamError,
-    ProblemCode.AUTH_REQUIRED: AuthRequired,
-    ProblemCode.PUSH_UNAVAILABLE: PushUnavailable,
-    ProblemCode.LOCATE_TIMEOUT: LocateTimeout,
-    ProblemCode.DECRYPT_FAILED: DecryptFailed,
-    ProblemCode.INTERNAL_ERROR: InternalError,
-}
-
-
-def error_from_problem(p: Problem) -> GatewayError:
-    """Convert a gateway problem body into the matching client exception.
-
-    Args:
-        p: The parsed problem body.
-
-    Returns:
-        The ``GatewayError`` subclass for ``p.code``, or a plain ``GatewayError`` if the code
-        is not known to this package.
-    """
-    cls = _BY_CODE.get(p.code, GatewayError)
-    return cls(p.code, status=p.status, title=p.title, detail=p.detail)

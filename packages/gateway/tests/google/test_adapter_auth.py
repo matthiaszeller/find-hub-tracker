@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from findhub_contract import AuthState
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.session import GoogleSession
 from findhub_gateway.settings import GatewaySettings
@@ -58,6 +58,6 @@ async def test_auth_state_ok_after_failed_channel_start(
 async def test_auth_required_detail_names_restart(tmp_path: Path) -> None:
     backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "none.json"))
     await backend.start()
-    with pytest.raises(GatewayError) as caught:
+    with pytest.raises(ProblemError) as caught:
         await backend.list_devices()
     assert caught.value.detail == "Run findhub-auth on the host, then restart the gateway"

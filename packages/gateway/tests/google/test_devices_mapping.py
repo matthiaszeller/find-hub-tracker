@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from findhub_contract import AuthState, ProblemCode
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.mapping import device_from_row, type_name
@@ -120,7 +120,7 @@ async def test_list_devices_failure_maps_to_upstream_error(
     backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
-        with pytest.raises(GatewayError) as err:
+        with pytest.raises(ProblemError) as err:
             await backend.list_devices()
     finally:
         await backend.stop()
@@ -140,7 +140,7 @@ async def test_list_devices_timeout_is_upstream_error(
     backend = GoogleBackend(GatewaySettings(secrets_path=secrets, devices_timeout_s=0.05))
     await backend.start()
     try:
-        with pytest.raises(GatewayError) as err:
+        with pytest.raises(ProblemError) as err:
             await backend.list_devices()
     finally:
         await backend.stop()
@@ -159,7 +159,7 @@ async def test_list_devices_unknown_exception_is_internal_error(
     backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
-        with pytest.raises(GatewayError) as err:
+        with pytest.raises(ProblemError) as err:
             await backend.list_devices()
     finally:
         await backend.stop()
@@ -178,7 +178,7 @@ async def test_without_credentials_everything_is_auth_required(tmp_path: Path) -
     backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "none.json"))
     await backend.start()
     assert backend.auth_state() is AuthState.MISSING
-    with pytest.raises(GatewayError) as err:
+    with pytest.raises(ProblemError) as err:
         await backend.list_devices()
     assert err.value.code is ProblemCode.AUTH_REQUIRED
     await backend.stop()
@@ -194,7 +194,7 @@ async def test_revoked_login_stays_revoked(secrets: Path, monkeypatch: pytest.Mo
     backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
-        with pytest.raises(GatewayError) as err:
+        with pytest.raises(ProblemError) as err:
             await backend.list_devices()
         assert err.value.code is ProblemCode.AUTH_REQUIRED
         assert backend.auth_state() is AuthState.REVOKED

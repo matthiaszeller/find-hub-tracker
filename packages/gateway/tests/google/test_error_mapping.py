@@ -10,7 +10,7 @@ import aiohttp
 import pytest
 from findhub_contract import AuthState, ProblemCode
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, GatewayError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.errors import map_exception
@@ -245,7 +245,7 @@ def test_cancelled_error_is_reraised(tmp_path: Path, fork: Any) -> None:
 
 
 def test_gateway_error_passes_through(tmp_path: Path, fork: Any) -> None:
-    original = GatewayError(ProblemCode.DEVICE_NOT_FOUND)
+    original = ProblemError(ProblemCode.DEVICE_NOT_FOUND)
     assert map_exception(original, lambda _: None, lambda: None) is original
 
 

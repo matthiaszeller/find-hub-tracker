@@ -9,7 +9,7 @@ from findhub_contract import (
     ReportStatus,
 )
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.fake import FakeGoogle
 from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
@@ -71,7 +71,7 @@ async def test_locate_auth_503(client: AsyncClient, fake: FakeGoogle) -> None:
 
 
 async def test_locate_backend_problem(client: AsyncClient, fake: FakeGoogle) -> None:
-    fake.error["d1"] = GatewayError(ProblemCode.UPSTREAM_ERROR, "boom")
+    fake.error["d1"] = ProblemError(ProblemCode.UPSTREAM_ERROR, "boom")
     r = await client.post("/v1/devices/d1/locate")
     assert r.status_code == 502
     assert r.json()["detail"] == "boom"

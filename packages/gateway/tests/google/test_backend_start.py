@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from findhub_contract import ProblemCode
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession
@@ -70,10 +70,10 @@ async def test_open_failure_is_not_fatal_and_restart_recovers(
     channel = backend.push_channel()
     assert channel is not None
     assert not channel.snapshot().healthy
-    with pytest.raises(GatewayError) as devices:
+    with pytest.raises(ProblemError) as devices:
         await backend.list_devices()
     assert devices.value.code is ProblemCode.INTERNAL_ERROR
-    with pytest.raises(GatewayError) as locate:
+    with pytest.raises(ProblemError) as locate:
         await backend.locate("d1", "Keys")
     assert locate.value.code is ProblemCode.PUSH_UNAVAILABLE
 
@@ -91,7 +91,7 @@ async def test_stopped_channel_locate_is_push_unavailable(
     channel = backend.push_channel()
     assert channel is not None
     await channel.stop()
-    with pytest.raises(GatewayError) as exc:
+    with pytest.raises(ProblemError) as exc:
         await backend.locate("d1", "Keys")
     assert exc.value.code is ProblemCode.PUSH_UNAVAILABLE
     await backend.stop()

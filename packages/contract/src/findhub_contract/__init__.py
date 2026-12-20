@@ -8,7 +8,7 @@ It provides:
 
 - Wire models (``models``): pydantic models for the JSON bodies, with aware UTC datetimes
   and RFC 9457 problem bodies.
-- Errors (``errors``): ``GatewayError`` and one subclass per problem code, plus
+- Errors (``errors``): ``GatewayError`` (callers switch on its ``code``) and
   ``GatewayUnreachable`` for transport failures.
 - ``GatewayClient`` (``client``): a thin async httpx client for the gateway endpoints.
 
@@ -19,19 +19,10 @@ from importlib.metadata import version
 
 from findhub_contract.client import DEFAULT_REQUEST_TIMEOUT_S, GatewayClient
 from findhub_contract.errors import (
+    BAD_RESPONSE_CODE,
     UNREACHABLE_CODE,
-    AuthRequired,
-    DecryptFailed,
-    DeviceNotFound,
     GatewayError,
     GatewayUnreachable,
-    InternalError,
-    InvalidRequest,
-    LocateTimeout,
-    PushUnavailable,
-    Unauthorized,
-    UpstreamError,
-    error_from_problem,
 )
 from findhub_contract.models import (
     DEFAULT_LOCATE_TIMEOUT_S,
@@ -59,6 +50,7 @@ from findhub_contract.models import (
 __version__ = version("findhub-contract")
 
 __all__ = [
+    "BAD_RESPONSE_CODE",
     "DEFAULT_LOCATE_TIMEOUT_S",
     "DEFAULT_REQUEST_TIMEOUT_S",
     "MAX_LOCATE_TIMEOUT_S",
@@ -67,31 +59,21 @@ __all__ = [
     "PROBLEM_TYPE_BASE",
     "UNREACHABLE_CODE",
     "AuthHealth",
-    "AuthRequired",
     "AuthState",
-    "DecryptFailed",
     "Device",
     "DeviceList",
-    "DeviceNotFound",
     "GatewayClient",
     "GatewayError",
     "GatewayUnreachable",
     "Health",
     "HealthStatus",
-    "InternalError",
-    "InvalidRequest",
     "LocateRequest",
     "LocateResult",
-    "LocateTimeout",
     "LocationReport",
     "Problem",
     "ProblemCode",
     "PushHealth",
-    "PushUnavailable",
     "ReportSource",
     "ReportStatus",
-    "Unauthorized",
-    "UpstreamError",
     "UtcDateTime",
-    "error_from_problem",
 ]

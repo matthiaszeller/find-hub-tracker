@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from findhub_contract import ProblemCode, ReportSource, ReportStatus
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.adapter import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.mapping import report_from_row
@@ -141,7 +141,7 @@ async def test_locate_empty_without_push_is_timeout(
         return []
 
     _patch_fork(monkeypatch, answer)
-    with pytest.raises(GatewayError) as err:
+    with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.LOCATE_TIMEOUT
 
@@ -168,7 +168,7 @@ async def test_locate_empty_with_push_is_empty(
         return []
 
     _patch_fork(monkeypatch, silent)
-    with pytest.raises(GatewayError) as err:
+    with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.LOCATE_TIMEOUT
 
@@ -177,7 +177,7 @@ async def test_locate_without_credentials(tmp_path: Path) -> None:
     backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "none.json"))
     await backend.start()
     assert backend.push_channel() is None
-    with pytest.raises(GatewayError) as err:
+    with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.AUTH_REQUIRED
 
@@ -189,6 +189,6 @@ async def test_locate_before_channel_start_is_auth_required(
     path.write_text('{"aas_token": "a", "shared_key": "k"}')
     backend = GoogleBackend(GatewaySettings(secrets_path=path))
     assert backend.push_channel() is None
-    with pytest.raises(GatewayError) as err:
+    with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.AUTH_REQUIRED

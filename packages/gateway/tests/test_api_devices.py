@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from findhub_contract import AuthState, DeviceList, Health, ProblemCode
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.fake import FakeGoogle
 from findhub_gateway.server import build_backend
 from findhub_gateway.settings import GatewaySettings
@@ -36,7 +36,7 @@ async def test_revoked_auth_503_without_backend_call(client: AsyncClient, fake: 
 
 
 async def test_backend_problem_passes_through(client: AsyncClient, fake: FakeGoogle) -> None:
-    fake.devices_error = GatewayError(ProblemCode.UPSTREAM_ERROR, "boom")
+    fake.devices_error = ProblemError(ProblemCode.UPSTREAM_ERROR, "boom")
     r = await client.get("/v1/devices")
     assert r.status_code == 502
     assert r.json()["detail"] == "boom"
@@ -88,6 +88,6 @@ async def test_demo_locate_walks() -> None:
     a = await demo.locate("demo-1", "Keys")
     b = await demo.locate("demo-1", "Keys")
     assert a and b and a[0].latitude != b[0].latitude
-    with pytest.raises(GatewayError):
-        demo.error["demo-1"] = GatewayError(ProblemCode.LOCATE_TIMEOUT)
+    with pytest.raises(ProblemError):
+        demo.error["demo-1"] = ProblemError(ProblemCode.LOCATE_TIMEOUT)
         await demo.locate("demo-1", "Keys")

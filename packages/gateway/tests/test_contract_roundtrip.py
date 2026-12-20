@@ -10,28 +10,20 @@ from datetime import UTC, datetime
 import pytest
 from findhub_contract import (
     PROBLEM_STATUS,
-    AuthRequired,
     AuthState,
-    DecryptFailed,
-    DeviceNotFound,
     GatewayClient,
+    GatewayError,
     HealthStatus,
-    InternalError,
-    LocateTimeout,
     LocationReport,
     ProblemCode,
-    PushUnavailable,
     ReportSource,
     ReportStatus,
-    Unauthorized,
-    UpstreamError,
 )
-from findhub_contract import GatewayError as ClientError
 from findhub_gateway.api import create_app
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.fake import FakeGoogle
 from findhub_gateway.settings import GatewaySettings
-from httpx import ASGITransport
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 TOKEN = "s3cret"
@@ -47,7 +39,14 @@ async def make_client(fake: FakeGoogle) -> AsyncIterator[ClientFactory]:
     clients: list[GatewayClient] = []
 
     def make(token: str | None) -> GatewayClient:
-        client = GatewayClient("http://gw/v1", token=token, transport=ASGITransport(app))
+        client = GatewayClient(
+            AsyncClient(
+                base_url="http://gw/v1/",
+                headers={"Authorization": f"Bearer {token}"} if token else {},
+                transport=ASGITransport(app),
+            ),
+            locate_timeout_s=10,
+        )
         clients.append(client)
         return client
 
@@ -83,13 +82,13 @@ async def test_locate_ok(gateway_client: GatewayClient, fake: FakeGoogle) -> Non
             status=ReportStatus.LAST_KNOWN,
         )
     ]
-    result = await gateway_client.locate("d1", timeout_s=10)
+    result = await gateway_client.locate("d1")
     assert result.device_id == "d1"
     assert [(r.latitude, r.longitude) for r in result.reports] == [(1.0, 2.0)]
 
 
 async def test_wrong_token(make_client: ClientFactory) -> None:
-    with pytest.raises(Unauthorized) as info:
+    with pytest.raises(GatewayError) as info:
         await make_client("nope").devices()
     assert (info.value.code, info.value.status) == ("unauthorized", 401)
 
@@ -104,43 +103,42 @@ async def test_health_when_auth_revoked(gateway_client: GatewayClient, fake: Fak
 # Codes the fake can raise from locate. ``unauthorized`` is covered by the bad-token test.
 # ``invalid_request`` cannot be produced: the client validates the timeout before sending
 # (C-05), so the gateway never receives a bad body.
-_FROM_BACKEND: list[tuple[ProblemCode, type[ClientError]]] = [
-    (ProblemCode.DEVICE_NOT_FOUND, DeviceNotFound),
-    (ProblemCode.UPSTREAM_ERROR, UpstreamError),
-    (ProblemCode.AUTH_REQUIRED, AuthRequired),
-    (ProblemCode.PUSH_UNAVAILABLE, PushUnavailable),
-    (ProblemCode.LOCATE_TIMEOUT, LocateTimeout),
-    (ProblemCode.DECRYPT_FAILED, DecryptFailed),
-    (ProblemCode.INTERNAL_ERROR, InternalError),
+_FROM_BACKEND: list[ProblemCode] = [
+    ProblemCode.DEVICE_NOT_FOUND,
+    ProblemCode.UPSTREAM_ERROR,
+    ProblemCode.AUTH_REQUIRED,
+    ProblemCode.PUSH_UNAVAILABLE,
+    ProblemCode.LOCATE_TIMEOUT,
+    ProblemCode.DECRYPT_FAILED,
+    ProblemCode.INTERNAL_ERROR,
 ]
 
 
-@pytest.mark.parametrize(("code", "expected"), _FROM_BACKEND)
+@pytest.mark.parametrize("code", _FROM_BACKEND)
 async def test_backend_problem_reaches_client(
-    gateway_client: GatewayClient, fake: FakeGoogle, code: ProblemCode, expected: type[ClientError]
+    gateway_client: GatewayClient, fake: FakeGoogle, code: ProblemCode
 ) -> None:
-    fake.error["d1"] = GatewayError(code, "scripted")
-    with pytest.raises(expected) as info:
+    fake.error["d1"] = ProblemError(code, "scripted")
+    with pytest.raises(GatewayError) as info:
         await gateway_client.locate("d1")
-    assert type(info.value) is expected
     assert (info.value.code, info.value.status) == (code.value, PROBLEM_STATUS[code])
 
 
 async def test_auth_required(gateway_client: GatewayClient, fake: FakeGoogle) -> None:
     fake.state = AuthState.REVOKED
-    with pytest.raises(AuthRequired) as info:
+    with pytest.raises(GatewayError) as info:
         await gateway_client.locate("d1")
     assert (info.value.code, info.value.status) == ("auth_required", 503)
 
 
 async def test_device_not_found(gateway_client: GatewayClient) -> None:
-    with pytest.raises(DeviceNotFound) as info:
+    with pytest.raises(GatewayError) as info:
         await gateway_client.locate("zzz")
     assert (info.value.code, info.value.status) == ("device_not_found", 404)
 
 
 async def test_locate_timeout(gateway_client: GatewayClient, fake: FakeGoogle) -> None:
-    fake.error["d1"] = GatewayError(ProblemCode.LOCATE_TIMEOUT, "no answer")
-    with pytest.raises(LocateTimeout) as info:
+    fake.error["d1"] = ProblemError(ProblemCode.LOCATE_TIMEOUT, "no answer")
+    with pytest.raises(GatewayError) as info:
         await gateway_client.locate("d1")
     assert (info.value.code, info.value.status) == ("locate_timeout", 504)

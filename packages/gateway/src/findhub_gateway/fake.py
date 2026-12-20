@@ -7,7 +7,7 @@ from typing import Self
 
 from findhub_contract import AuthState, Device, LocationReport, ReportSource, ReportStatus
 
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.push import PushChannel, PushSnapshot
 
 
@@ -38,8 +38,8 @@ class FakeGoogle:
         self.devices: list[Device] = list(devices or [])
         self.reports: dict[str, list[LocationReport]] = {}
         self.delay_s: dict[str, float] = {}
-        self.error: dict[str, GatewayError] = {}
-        self.devices_error: GatewayError | None = None
+        self.error: dict[str, ProblemError] = {}
+        self.devices_error: ProblemError | None = None
         self.devices_delay_s = 0.0
         self.state = AuthState.OK
         self.channel = FakePushChannel()

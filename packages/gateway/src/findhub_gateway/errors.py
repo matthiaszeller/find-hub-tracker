@@ -20,7 +20,7 @@ _DEFAULT_TITLES: dict[ProblemCode, str] = {
 }
 
 
-class GatewayError(Exception):
+class ProblemError(Exception):
     """An error that maps to one problem code of the API."""
 
     def __init__(self, code: ProblemCode, detail: str | None = None, *, title: str | None = None):
@@ -30,7 +30,7 @@ class GatewayError(Exception):
         self.title = title or _DEFAULT_TITLES[code]
 
 
-def problem_response(err: GatewayError) -> JSONResponse:
+def problem_response(err: ProblemError) -> JSONResponse:
     """Render ``err`` as an ``application/problem+json`` response."""
     status = PROBLEM_STATUS[err.code]
     body = Problem(

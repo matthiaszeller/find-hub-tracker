@@ -7,7 +7,7 @@ from collections.abc import Callable
 from findhub_contract import Device, ProblemCode
 
 from findhub_gateway.backend import Backend
-from findhub_gateway.errors import GatewayError
+from findhub_gateway.errors import ProblemError
 
 
 class DeviceCatalog:
@@ -49,7 +49,7 @@ class DeviceCatalog:
                 async with asyncio.timeout(self._timeout_s):
                     devices = await self._backend.list_devices()
             except TimeoutError:
-                raise GatewayError(
+                raise ProblemError(
                     ProblemCode.UPSTREAM_ERROR,
                     f"Device list took longer than {self._timeout_s:g} s",
                 ) from None
@@ -66,4 +66,4 @@ class DeviceCatalog:
         for device in await self.list(refresh=True):
             if device.id == device_id:
                 return device
-        raise GatewayError(ProblemCode.DEVICE_NOT_FOUND, f"Unknown device {device_id!r}")
+        raise ProblemError(ProblemCode.DEVICE_NOT_FOUND, f"Unknown device {device_id!r}")
