@@ -1,4 +1,4 @@
-.PHONY: check lint fmt types test sync imports
+.PHONY: check lint fmt types test sync imports arch
 
 sync:
 	uv sync --all-packages
@@ -25,7 +25,11 @@ imports:
 		echo "lint-imports $$cfg"; uv run lint-imports "$$cfg"; \
 	done
 
-check: lint imports types test
+# Architecture docs must still match the code (docs/arch/*.md anchors).
+arch:
+	uv run python scripts/check_arch_docs.py
+
+check: lint imports arch types test
 
 .PHONY: stats
 stats:

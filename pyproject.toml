@@ -56,7 +56,14 @@ select = [
 python_version = "3.15"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["packages/contract/src", "packages/gateway/src", "packages/tracker/src"]
+files = [
+    "packages/contract/src",
+    "packages/gateway/src",
+    "packages/tracker/src",
+    "scripts/check_arch_docs.py",
+    "scripts/arch_code.py",
+]
+mypy_path = "scripts"
 exclude = ["/_vendor/"]
 
 [[tool.mypy.overrides]]
@@ -71,7 +78,13 @@ follow_imports = "skip"
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
-testpaths = ["packages/contract/tests", "packages/gateway/tests", "packages/tracker/tests"]
+testpaths = [
+    "packages/contract/tests",
+    "packages/gateway/tests",
+    "packages/tracker/tests",
+    "scripts/tests",
+]
+pythonpath = ["scripts"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--import-mode=importlib", "-ra"]
