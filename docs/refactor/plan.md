@@ -48,11 +48,12 @@ names are not pinned.
 | R11 | Gateway API and wiring                                  | G-02, G-03, G-08, G-09   | implementer | high | R10        | tracker track |
 | R12 | Gateway locate, push, timeouts                          | G-05, G-07, G-09, G-11   | implementer | med  | R11        | tracker track |
 | R13 | Gateway host login out of the CLI                       | G-04                     | implementer | high | R10        | R11, R12 (other files) |
-| R14 | Close out                                               | workflow step G          | architect + chore | low | all | —           |
+| R14 | Code leftovers, ignores, exports                         | review leftovers         | implementer | low  | all        | —             |
+| R15 | Architecture docs: diagrams, drift check, close out     | workflow step G          | implementer + reviewer | low | R14 | —        |
 
 Waves (owner reviews `dev` after each; `main` is fast-forwarded and tagged `refactor-v2` only at the end):
 **W0** R01–R04 (bugs and safety net) · **W1** R05 (contract) · **W2** R06–R09 (tracker) and
-**W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14.
+**W3** R10–R13 (gateway), run as two parallel tracks and reviewed separately · **W4** R14, R15.
 
 ---
 
@@ -284,14 +285,51 @@ unchanged. **Done when** also: the owner runs `findhub-auth --check` and, once, 
 
 ## W4 — close out
 
-### R14 — Close out (workflow step G)
+### R14 — Code leftovers, ignores, exports
 
-`make stats` into `docs/refactor/after.md` and a short before/after comparison in
-`baseline.md`; no ruff or import-linter ignores left; `docs/arch/*.md` and
-`docs/rewrite/repo-layout.md` updated (or the latter replaced by `docs/arch/`); README checked;
-each subpackage's `__init__.py` exports its public names (rubric §1), unless that adds a
-pass-through layer the reviewer rejects;
-From the R12 review: `google/login.py` cancels the fork's receiver setup when its push-receiver
-step times out (the R03 half-built-receiver concern, in the CLI); G-07's single builder for the
-two `locate_timeout` titles. G-04's leftover (the capture script still repeats the device-list request; split a
-`fetch_device_rows` out of `google/backend.py` or drop the point); lessons section in `docs/orchestration.md`; owner tags `refactor-v2` on `main`.
+The last code changes, so that R15 draws the final code once.
+
+- From the R12 review: `google/login.py` cancels the fork's receiver setup when its
+  push-receiver step times out (the R03 half-built-receiver concern, in the CLI); G-07's single
+  builder for the two `locate_timeout` titles.
+- G-04's leftover: the capture script still repeats the device-list request; split a
+  `fetch_device_rows` out of `google/backend.py` or drop the point.
+- No ruff or import-linter ignores left. Script ignores (`capture_fixtures.py`, `sync_fork.py`)
+  are fixed, or recorded with the owner's approval as exemptions in `docs/code-style.md` §8.
+- Each subpackage's `__init__.py` exports its public names (rubric §1), unless that adds a
+  pass-through layer the reviewer rejects.
+
+Behaviour changes allowed: only the login timeout path (the receiver setup is cancelled).
+
+### R15 — Architecture docs: diagrams, drift check, close out (workflow step G)
+
+Draws the diagrams validated in `docs/arch/specs/README.md` (binding where it differs from the
+four specs next to it) and closes the refactor.
+
+- **Diagrams**: `docs/arch/overview.md` (new: O1 plus the "follow one locate" reading path);
+  contract D1 and T1; tracker T1–T4; gateway D1–D5, T1, T2. Inline Mermaid in the maps, which
+  are rewritten in the same change so text and diagrams agree. `docs/rewrite/repo-layout.md`
+  points to `docs/arch/` for everything the maps now cover.
+- **Drift check** (owner decision, 2026-12-20): `scripts/check_arch_docs.py`, run by
+  `make check` as its own `arch` step. Offline, standard library only, reads Markdown and code
+  as text or via `ast`. It fails when:
+  - a layer diagram (tracker T1, gateway D1) misses a non-`__init__` module, names one that
+    does not exist, puts one in a layer other than its subpackage, or its layer order differs
+    from the package's `.importlinter`;
+  - tracker T4 differs from the tables and columns in the schema snapshot;
+  - a timeout name in gateway T1, D4 or D5 is not a constant or setting in the code, or its
+    value differs;
+  - contract T1 or gateway T2 does not list each `ProblemCode` exactly once (contract T1 also
+    `unreachable` and `bad_response`).
+
+  Diagrams carry the anchors the script reads (a fenced block's first comment line, e.g.
+  `%% arch-check: tracker-layers`), so prose can change freely. Tests in `scripts/tests/` or the
+  nearest existing test folder, with one failing fixture per rule. Sequence and state diagrams
+  stay reviewer-checked.
+- README checked; `make stats` into `docs/refactor/after.md` and a short before/after comparison
+  in `baseline.md`; lessons section in `docs/orchestration.md`.
+- Review: a fresh reviewer reads each diagram against the code (not against the spec) and
+  checks the onboarding goal: can a newcomer follow one locate from the overview down.
+- Then the owner fast-forwards `main` to `dev` and tags `refactor-v2`.
+
+Behaviour changes allowed: none (docs, one script, one `make` step).
