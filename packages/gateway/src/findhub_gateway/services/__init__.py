@@ -4,14 +4,17 @@ from findhub_gateway.services.devices import DeviceCatalog
 from findhub_gateway.services.health import compose_health
 from findhub_gateway.services.locate import LocateService
 from findhub_gateway.services.ports import Backend, PushChannel, PushSnapshot
-from findhub_gateway.services.watchdog import PushWatchdog
+from findhub_gateway.services.runtime import GatewayServices
+from findhub_gateway.services.watchdog import PushWatchdog, WatchdogTimings
 
 __all__ = [
     "Backend",
     "DeviceCatalog",
+    "GatewayServices",
     "LocateService",
     "PushChannel",
     "PushSnapshot",
     "PushWatchdog",
+    "WatchdogTimings",
     "compose_health",
 ]

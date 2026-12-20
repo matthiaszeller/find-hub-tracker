@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 from findhub_gateway.errors import ProblemError
 
 from ..fakes import FakeGoogle
@@ -55,7 +56,7 @@ async def test_locate_unknown_device_404(client: AsyncClient) -> None:
 
 async def test_locate_push_down_503(settings: GatewaySettings, fake: FakeGoogle) -> None:
     fake.channel.healthy = False  # the watchdog's first check (at startup) sees this
-    app = create_app(settings, fake)
+    app = create_app(assemble_services(fake, settings), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as c,

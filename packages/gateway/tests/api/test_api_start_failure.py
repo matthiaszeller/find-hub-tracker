@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 
 from ..fakes import FakeGoogle
 
@@ -29,7 +30,7 @@ async def test_failed_start_leaves_app_up_and_degraded(
     backend = backend_type([Device(id="d1", name="Keys")])
     backend.channel.healthy = False  # what an unstarted Google channel reports
     settings = settings.model_copy(update={"push_restart_timeout_s": 0.05})
-    app = create_app(settings, backend)
+    app = create_app(assemble_services(backend, settings), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as client,
@@ -53,7 +54,7 @@ async def test_failed_start_ends_degraded_then_down_and_gives_up(settings: Gatew
     )
     backend = RaisingStart()
     backend.channel.healthy = False
-    app = create_app(settings, backend, on_give_up=gave_up.set)
+    app = create_app(assemble_services(backend, settings, on_give_up=gave_up.set), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as client,

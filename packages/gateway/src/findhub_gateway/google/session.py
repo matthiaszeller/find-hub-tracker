@@ -59,6 +59,10 @@ class GoogleSession:
         self._fork_log_level = fork_log_level
         self._opened = False
 
+    def read_auth_state(self) -> AuthState:
+        """Classify the credentials in this session's secrets file."""
+        return read_auth_state(self._secrets_path)
+
     async def open(self) -> None:
         """Load the fork, register the file cache and create the HTTP session."""
         # Blocking imports and file reads: in a thread so a caller's timeout can bound them.

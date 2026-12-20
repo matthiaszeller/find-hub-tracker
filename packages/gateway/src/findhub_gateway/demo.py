@@ -1,11 +1,11 @@
 """Demo backend served when ``GATEWAY_BACKEND=fake``: two devices that random-walk."""
 
 import random
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 
 from findhub_contract import AuthState, Device, LocationReport, ReportSource, ReportStatus
 
-from findhub_gateway.clock import utcnow
 from findhub_gateway.services import PushChannel, PushSnapshot
 
 _START: dict[str, tuple[float, float]] = {
@@ -30,7 +30,9 @@ class _AlwaysHealthyPush:
 class DemoBackend:
     """Two devices whose locations random-walk around Munich on each locate."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, now: Callable[[], datetime], rng: random.Random) -> None:
+        self._now = now
+        self._rng = rng
         self._devices = [
             Device(id="demo-1", name="Keys", type="keys"),
             Device(id="demo-2", name="Bag"),
@@ -57,12 +59,12 @@ class DemoBackend:
         if device_id not in self._walk:
             return []
         lat, lon = self._walk[device_id]
-        lat += random.uniform(-0.0005, 0.0005)
-        lon += random.uniform(-0.0005, 0.0005)
+        lat += self._rng.uniform(-0.0005, 0.0005)
+        lon += self._rng.uniform(-0.0005, 0.0005)
         self._walk[device_id] = (lat, lon)
         return [
             LocationReport(
-                observed_at=utcnow() - timedelta(seconds=30),
+                observed_at=self._now() - timedelta(seconds=30),
                 latitude=lat,
                 longitude=lon,
                 accuracy_m=20.0,

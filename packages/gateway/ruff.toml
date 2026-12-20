@@ -12,7 +12,6 @@ max-args = 5
 [lint.per-file-ignores]
 "src/findhub_gateway/google/**" = ["TID251"]  # the one place allowed to import _vendor
 # Existing violations, each removed by the named phase (R14 checks none is left).
-"src/findhub_gateway/api/app.py" = ["C901"]  # create_app: split into wiring, routers, handlers (R11)
 "src/findhub_gateway/google/error_map.py" = ["C901"]  # map_exception: table-driven mapper (R12)
 "tests/**" = ["T20", "TID252"]  # tests reach tests/fakes.py with ``..fakes``
 # R14: fix, or record as an owner-approved exemption in code-style.md §8

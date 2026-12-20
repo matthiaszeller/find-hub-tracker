@@ -7,7 +7,6 @@ from datetime import datetime
 
 from findhub_contract import (
     MAX_LOCATE_TIMEOUT_S,
-    AuthState,
     Device,
     LocateResult,
     LocationReport,
@@ -15,7 +14,7 @@ from findhub_contract import (
 )
 
 from findhub_gateway.clock import utcnow
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.services.devices import DeviceCatalog
 from findhub_gateway.services.ports import Backend
 
@@ -63,8 +62,6 @@ class LocateService:
 
     async def locate(self, device_id: str, timeout_s: int) -> LocateResult:
         requested_at = self._now()
-        if self._backend.auth_state() is not AuthState.OK:
-            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         device = await self._catalog.get(device_id)
         if not self._push_ready():
             raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")

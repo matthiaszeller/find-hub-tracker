@@ -2,17 +2,17 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from pydantic import SecretStr
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 
 from ..fakes import FakeGoogle
 
 
 @pytest.fixture
 async def secured(fake: FakeGoogle) -> AsyncIterator[AsyncClient]:
-    app = create_app(GatewaySettings(gateway_token=SecretStr("s3cret")), fake)
+    app = create_app(assemble_services(fake, GatewaySettings()), token="s3cret")
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as c,

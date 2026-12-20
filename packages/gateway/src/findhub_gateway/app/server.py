@@ -9,17 +9,7 @@ import uvicorn
 
 from findhub_gateway.api import create_app
 from findhub_gateway.app.settings import GatewaySettings
-from findhub_gateway.demo import DemoBackend
-from findhub_gateway.services import Backend
-
-
-def build_backend(settings: GatewaySettings) -> Backend:
-    """Choose the backend: ``fake`` -> ``DemoBackend``; ``google`` -> ``GoogleBackend``."""
-    if settings.gateway_backend == "fake":
-        return DemoBackend()
-    from findhub_gateway.google import GoogleBackend
-
-    return GoogleBackend(settings)
+from findhub_gateway.app.wiring import build_services
 
 
 def give_up() -> None:
@@ -42,5 +32,6 @@ def main() -> None:
     """Configure logging and serve."""
     settings = GatewaySettings()
     setup_logging(settings.log_level)
-    app = create_app(settings, build_backend(settings), on_give_up=give_up)
+    token = settings.gateway_token.get_secret_value() if settings.gateway_token else None
+    app = create_app(build_services(settings, on_give_up=give_up), token=token)
     uvicorn.run(app, host=settings.gateway_host, port=settings.gateway_port, log_config=None)

@@ -4,9 +4,9 @@ import asyncio
 import time
 from collections.abc import Callable
 
-from findhub_contract import Device, ProblemCode
+from findhub_contract import AuthState, Device, ProblemCode
 
-from findhub_gateway.errors import ProblemError
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.services.ports import Backend
 
 
@@ -36,8 +36,11 @@ class DeviceCatalog:
     async def list(self, *, refresh: bool = False) -> list[Device]:
         """Return cached devices, fetching when stale or ``refresh``.
 
-        Concurrent callers share one backend call.
+        Concurrent callers share one backend call. This is the one place that turns a
+        credential state other than ``ok`` into ``auth_required``.
         """
+        if self._backend.auth_state() is not AuthState.OK:
+            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         if not refresh and self._fresh():
             return list(self._devices)
         seen = self._generation

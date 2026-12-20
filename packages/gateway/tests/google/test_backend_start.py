@@ -10,8 +10,8 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import build_google_backend, build_services
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession
 
@@ -52,7 +52,7 @@ async def test_devices_internal_error_over_http_before_session_opened(
     secrets: Path, failing_open: OpenSwitch
 ) -> None:
     settings = GatewaySettings(secrets_path=secrets)
-    app = create_app(settings, GoogleBackend(settings))
+    app = create_app(build_services(settings), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as client,
@@ -65,7 +65,7 @@ async def test_devices_internal_error_over_http_before_session_opened(
 async def test_open_failure_is_not_fatal_and_restart_recovers(
     secrets: Path, fake_receiver: FakeReceiver, failing_open: OpenSwitch
 ) -> None:
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()  # does not raise
 
     channel = backend.push_channel()
@@ -87,7 +87,7 @@ async def test_open_failure_is_not_fatal_and_restart_recovers(
 async def test_stopped_channel_locate_is_push_unavailable(
     secrets: Path, fake_receiver: FakeReceiver
 ) -> None:
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     channel = backend.push_channel()
     assert channel is not None

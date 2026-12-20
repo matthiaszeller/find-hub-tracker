@@ -3,6 +3,7 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 
 from ..fakes import FakeGoogle
 
@@ -21,7 +22,8 @@ async def test_ok_shape(client: AsyncClient) -> None:
 async def test_degraded_is_503(fake: FakeGoogle) -> None:
     import asyncio
 
-    app = create_app(GatewaySettings(gateway_backend="fake", push_check_interval_s=0.01), fake)
+    settings = GatewaySettings(gateway_backend="fake", push_check_interval_s=0.01)
+    app = create_app(assemble_services(fake, settings), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as c,

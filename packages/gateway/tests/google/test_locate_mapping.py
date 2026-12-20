@@ -9,6 +9,7 @@ import pytest
 from findhub_contract import ProblemCode, ReportSource, ReportStatus
 
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import build_google_backend
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
@@ -100,7 +101,7 @@ async def backend(tmp_path: Path, fork: Any, monkeypatch: pytest.MonkeyPatch):  
     monkeypatch.setitem(token_cache._STATE, "default_entry_id", None)
     path = tmp_path / "secrets.json"
     path.write_text('{"aas_token": "a", "shared_key": "k"}')
-    backend = GoogleBackend(GatewaySettings(secrets_path=path))
+    backend = build_google_backend(GatewaySettings(secrets_path=path))
     await backend.start()
     yield backend
     await backend.stop()
@@ -174,22 +175,13 @@ async def test_locate_empty_with_push_is_empty(
     assert err.value.code is ProblemCode.LOCATE_TIMEOUT
 
 
-async def test_locate_without_credentials(tmp_path: Path) -> None:
-    backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "none.json"))
-    await backend.start()
-    assert backend.push_channel() is None
-    with pytest.raises(ProblemError) as err:
-        await backend.locate("d1", "Keys")
-    assert err.value.code is ProblemCode.AUTH_REQUIRED
-
-
-async def test_locate_before_channel_start_is_auth_required(
+async def test_locate_before_channel_start_is_push_unavailable(
     tmp_path: Path, fork: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "secrets.json"
     path.write_text('{"aas_token": "a", "shared_key": "k"}')
-    backend = GoogleBackend(GatewaySettings(secrets_path=path))
+    backend = build_google_backend(GatewaySettings(secrets_path=path))
     assert backend.push_channel() is None
     with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
-    assert err.value.code is ProblemCode.AUTH_REQUIRED
+    assert err.value.code is ProblemCode.PUSH_UNAVAILABLE

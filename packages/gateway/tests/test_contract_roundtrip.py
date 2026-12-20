@@ -20,10 +20,10 @@ from findhub_contract import (
     ReportStatus,
 )
 from httpx import ASGITransport, AsyncClient
-from pydantic import SecretStr
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 from findhub_gateway.errors import ProblemError
 
 from .fakes import FakeGoogle
@@ -37,7 +37,7 @@ type ClientFactory = Callable[[str | None], GatewayClient]
 @pytest.fixture
 async def make_client(fake: FakeGoogle) -> AsyncIterator[ClientFactory]:
     """Build clients, with the given bearer token, for one app that requires ``TOKEN``."""
-    app = create_app(GatewaySettings(gateway_token=SecretStr(TOKEN)), fake)
+    app = create_app(assemble_services(fake, GatewaySettings()), token=TOKEN)
     clients: list[GatewayClient] = []
 
     def make(token: str | None) -> GatewayClient:

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from findhub_contract import HealthStatus
 
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import watchdog_timings
 from findhub_gateway.services import PushWatchdog
 
 from ..fakes import FakePushChannel
@@ -17,7 +18,7 @@ class Rig:
         self.gave_up = 0
         self.dog = PushWatchdog(
             lambda: self.channel,
-            GatewaySettings(gateway_backend="fake", **overrides),
+            watchdog_timings(GatewaySettings(gateway_backend="fake", **overrides)),
             on_give_up=self._give_up,
             mono=lambda: self.t,
             wall=lambda: datetime(2026, 1, 1, tzinfo=UTC),
@@ -142,8 +143,7 @@ async def test_no_channel() -> None:
 
 
 async def test_report_failure_wakes_run() -> None:
-    r = Rig()
-    r.dog._s.push_check_interval_s = 3600
+    r = Rig(push_check_interval_s=3600)
     task = asyncio.create_task(r.dog.run())
     await asyncio.sleep(0.01)
     assert r.channel

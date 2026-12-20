@@ -10,12 +10,6 @@ layers =
     findhub_gateway.api | findhub_gateway.google | findhub_gateway.demo
     findhub_gateway.services
     findhub_gateway.errors | findhub_gateway.clock
-ignored_imports =
-    # The watchdog and GoogleBackend still take the whole settings object (R11 passes
-    # WatchdogTimings and plain arguments from app/wiring.py).
-    findhub_gateway.services.watchdog -> findhub_gateway.app.settings
-    findhub_gateway.google.backend -> findhub_gateway.app.settings
-    findhub_gateway.api.app -> findhub_gateway.app.settings
 
 [importlinter:contract:fork-door]
 # _vendor is loaded with importlib and has no __init__, so grimp cannot see it; ruff TID251
@@ -64,11 +58,6 @@ source_modules =
 forbidden_modules =
     findhub_gateway.app.settings
 allow_indirect_imports = True
-ignored_imports =
-    # Settings are still read outside app/ (R11 moves construction into app/wiring.py).
-    findhub_gateway.services.watchdog -> findhub_gateway.app.settings
-    findhub_gateway.google.backend -> findhub_gateway.app.settings
-    findhub_gateway.api.app -> findhub_gateway.app.settings
 
 [importlinter:contract:app-uses-google-package]
 name = app imports google only through its package

@@ -5,6 +5,7 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services
 from findhub_gateway.errors import ProblemError
 
 from ..fakes import FakeGoogle
@@ -47,7 +48,7 @@ async def test_unexpected_exception_is_500_problem(fake: FakeGoogle) -> None:
         raise RuntimeError("secret internals")
 
     fake.list_devices = explode  # type: ignore[method-assign,assignment]
-    app = create_app(GatewaySettings(), fake)
+    app = create_app(assemble_services(fake, GatewaySettings()), token=None)
     async with AsyncClient(
         transport=ASGITransport(app, raise_app_exceptions=False), base_url="http://gw"
     ) as c:
@@ -73,7 +74,7 @@ async def test_health_ok_and_down(client: AsyncClient, fake: FakeGoogle) -> None
 
 
 async def test_lifespan_starts_and_stops(settings: GatewaySettings, fake: FakeGoogle) -> None:
-    app = create_app(settings, fake)
+    app = create_app(assemble_services(fake, settings), token=None)
     async with app.router.lifespan_context(app):
         assert fake.start_calls == 1
     assert fake.stop_calls == 1

@@ -10,8 +10,8 @@ import pytest
 from findhub_contract import AuthState, ProblemCode
 
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import build_google_backend
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.mapping import device_from_row, type_name
 
@@ -90,7 +90,7 @@ async def test_list_devices_maps_protobuf(secrets: Path, monkeypatch: pytest.Mon
         return _device_list_hex()
 
     monkeypatch.setattr(nbe, "async_request_device_list", fake_request)
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
         assert backend.auth_state() is AuthState.OK
@@ -118,7 +118,7 @@ async def test_list_devices_failure_maps_to_upstream_error(
         raise TimeoutError("boom")
 
     monkeypatch.setattr(nbe, "async_request_device_list", boom)
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
         with pytest.raises(ProblemError) as err:
@@ -138,7 +138,7 @@ async def test_list_devices_timeout_is_upstream_error(
         return ""
 
     monkeypatch.setattr(nbe, "async_request_device_list", hang)
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets, devices_timeout_s=0.05))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets, devices_timeout_s=0.05))
     await backend.start()
     try:
         with pytest.raises(ProblemError) as err:
@@ -157,7 +157,7 @@ async def test_list_devices_unknown_exception_is_internal_error(
         raise ValueError("boom")
 
     monkeypatch.setattr(nbe, "async_request_device_list", boom)
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
         with pytest.raises(ProblemError) as err:
@@ -175,16 +175,6 @@ def test_type_name() -> None:
     assert type_name(pb2, None) is None
 
 
-async def test_without_credentials_everything_is_auth_required(tmp_path: Path) -> None:
-    backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "none.json"))
-    await backend.start()
-    assert backend.auth_state() is AuthState.MISSING
-    with pytest.raises(ProblemError) as err:
-        await backend.list_devices()
-    assert err.value.code is ProblemCode.AUTH_REQUIRED
-    await backend.stop()
-
-
 async def test_revoked_login_stays_revoked(secrets: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
 
@@ -192,7 +182,7 @@ async def test_revoked_login_stays_revoked(secrets: Path, monkeypatch: pytest.Mo
         raise import_module("homeassistant.exceptions").ConfigEntryAuthFailed("revoked")
 
     monkeypatch.setattr(nbe, "async_request_device_list", revoked)
-    backend = GoogleBackend(GatewaySettings(secrets_path=secrets))
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
     await backend.start()
     try:
         with pytest.raises(ProblemError) as err:

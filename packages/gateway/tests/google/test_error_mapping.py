@@ -13,8 +13,8 @@ from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.app.wiring import assemble_services, build_google_backend
 from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
-from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.error_map import map_exception
 
@@ -272,8 +272,8 @@ async def test_api_flow_revoked_flips_health_and_push_failure_reaches_watchdog(
     monkeypatch.setattr(
         fork_module("NovaApi.ListDevices.nbe_list_devices"), "async_request_device_list", devices
     )
-    backend = GoogleBackend(settings)
-    app = create_app(settings, backend)
+    backend = build_google_backend(settings)
+    app = create_app(assemble_services(backend, settings), token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as client,
@@ -307,6 +307,7 @@ class GoogleBackendDevices:
 
 
 def test_create_app_hands_watchdog_failure_hook_to_backend(tmp_path: Path) -> None:
-    backend = GoogleBackend(GatewaySettings(secrets_path=tmp_path / "s.json"))
-    create_app(GatewaySettings(secrets_path=tmp_path / "s.json"), backend)
+    settings = GatewaySettings(secrets_path=tmp_path / "s.json")
+    backend = build_google_backend(settings)
+    create_app(assemble_services(backend, settings), token=None)
     assert backend._on_push_failure.__name__ == "report_failure"

@@ -7,13 +7,12 @@ from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 
-from findhub_gateway.app.settings import GatewaySettings
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.error_map import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
 from findhub_gateway.google.mapping import device_from_row, report_from_row, type_name
-from findhub_gateway.google.session import GoogleSession, read_auth_state
+from findhub_gateway.google.session import GoogleSession
 from findhub_gateway.services import PushChannel
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,9 +21,9 @@ _LOGGER = logging.getLogger(__name__)
 class GoogleBackend:
     """Real backend over the vendored Google code."""
 
-    def __init__(self, settings: GatewaySettings) -> None:
-        self._settings = settings
-        self._session = GoogleSession(settings.secrets_path, fork_log_level=settings.fork_log_level)
+    def __init__(self, session: GoogleSession, *, devices_timeout_s: float):
+        self._session = session
+        self._devices_timeout_s = devices_timeout_s
         self._auth = AuthState.MISSING
         self._channel: FcmPushChannel | None = None
         self._on_push_failure: Callable[[], None] = _no_hook
@@ -38,7 +37,7 @@ class GoogleBackend:
         A failure is logged and leaves the channel unstarted: it reports unhealthy and the
         push watchdog's restart retries, ending in its give-up path. It never propagates.
         """
-        state = read_auth_state(self._settings.secrets_path)
+        state = self._session.read_auth_state()
         self._auth = state
         if state is not AuthState.OK:
             _LOGGER.warning(
@@ -62,7 +61,7 @@ class GoogleBackend:
         await self._session.close()
 
     def set_push_failure_hook(self, hook: Callable[[], None]) -> None:
-        """Set the callback run when a locate sees a push problem (``create_app`` sets it)."""
+        """Set the callback run when a locate sees a push problem (``app.wiring`` sets it)."""
         self._on_push_failure = hook
 
     def auth_state(self) -> AuthState:
@@ -78,12 +77,10 @@ class GoogleBackend:
 
     async def list_devices(self) -> list[Device]:
         """List devices from Google; every failure maps to a ``ProblemError``."""
-        if self.auth_state() is not AuthState.OK:
-            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
         if not self._session.is_open:
             raise ProblemError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
         try:
-            async with asyncio.timeout(self._settings.devices_timeout_s):
+            async with asyncio.timeout(self._devices_timeout_s):
                 return await fetch_devices(self._session.http, self._session.cache)
         except Exception as exc:
             raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
@@ -95,8 +92,8 @@ class GoogleBackend:
         ``locate_timeout``; with a push seen the device answered and nothing is known.
         """
         channel = self._channel
-        if channel is None or self.auth_state() is not AuthState.OK:
-            raise ProblemError(ProblemCode.AUTH_REQUIRED, AUTH_REQUIRED_DETAIL)
+        if channel is None:
+            raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started")
         try:
             proxy = channel.proxy
             proxy.begin(device_id)
