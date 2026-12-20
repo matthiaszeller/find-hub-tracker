@@ -24,7 +24,12 @@ R06 (tracker) and R10 (gateway) switch on ruff `C901` (max 10), `PLR0913` (max 5
 and `import-linter` (root dev dependency, `lint-imports` run by `make check`, contracts from the
 findings' target layouts). Existing violations get a per-file ignore or an `ignore_imports` entry,
 each with a comment naming the phase that removes it. That phase removes it. R14 checks that none
-is left.
+is left. Ignores for tests and dev scripts (`scripts/`) name R14: there they are fixed or recorded
+as owner-approved exemptions in `code-style.md` §8, one policy for both packages.
+
+Logger names follow `__name__`, so the layout phases change the `%(name)s` shown in log lines
+(R06/R10 reviews). Accepted: nothing filters on them and `gateway-api.md` does not cover logs. Old
+names are not pinned.
 
 ## Phase map
 
@@ -213,7 +218,9 @@ documented as the seam for a second notifier). The heartbeat is a function or a 
 state, per rubric §2. The CLI is async throughout; formatting lives in one place
 (`app/commands.py`), and commands get their client from wiring rather than importing a token
 helper. Every logger uses `__name__` (`LogNotifier` and the heartbeat still use fixed names).
-**Behaviour changes** logger names of the notifier and heartbeat (the `%(name)s` in log lines);
+Tracker tests import their fakes relatively (`from .fakes import ...`, as the gateway's do since
+R10) and the `sys.path` insert in `tests/conftest.py` goes. **Behaviour changes** logger names of
+the notifier and heartbeat (the `%(name)s` in log lines);
 otherwise none: CLI output tests pass unchanged.
 
 ---
@@ -232,7 +239,8 @@ commented ignores (removed in R13 and R11).
 
 ### R11 — Gateway API and wiring
 
-**Must be true** `app/wiring.py` builds every service from settings; `api.create_app(services, *,
+**Must be true** `app/wiring.py` builds every service from settings, including `DemoBackend` with
+an injected clock and `Random` (G-10's remainder); `api.create_app(services, *,
 token)` builds nothing. Routes are thin routers using `Depends`; token check in
 `api/security.py`; problem rendering and exception handlers in `api/problems.py`; `errors.py`
 renders nothing (G-09, rendering part). The auth state is checked in one layer, the services
@@ -245,7 +253,7 @@ round trip pass unchanged.
 `google/error_map.py` only maps, without side effects (G-05, G-09). Each timeout is set once, by
 the layer that owns it; the adapter's device-list timeout that never fires goes; the
 fork-limit `locate_timeout` message reads the fork's own constant instead of a hard-coded "30 s"
-(G-07). G-11's small items, including unregistering the fork's receiver provider in
+(G-07). `map_exception` fits the C901 limit and its R10 ignore is removed. G-11's small items, including unregistering the fork's receiver provider in
 `FcmPushChannel.stop`. From the R03 review: a start cancelled by its timeout must not leave a
 half-built fork receiver running (the channel keeps a handle it can stop), and the watchdog must
 still escalate to `down` / give-up when a backend has no push channel after a failed start. From
