@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from findhub_gateway.google.bootstrap import fork_module, load_fork
 
 

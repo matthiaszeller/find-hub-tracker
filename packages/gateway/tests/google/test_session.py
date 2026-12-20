@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from findhub_contract import AuthState
+
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession, read_auth_state
 

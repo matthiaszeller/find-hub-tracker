@@ -8,11 +8,13 @@ from findhub_contract import (
     ReportSource,
     ReportStatus,
 )
-from findhub_gateway.api import create_app
-from findhub_gateway.errors import ProblemError
-from findhub_gateway.fake import FakeGoogle
-from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
+
+from findhub_gateway.api.app import create_app
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.errors import ProblemError
+
+from ..fakes import FakeGoogle
 
 
 async def test_locate_ok_default_body(client: AsyncClient, fake: FakeGoogle) -> None:

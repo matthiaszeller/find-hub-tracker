@@ -4,3 +4,8 @@ Only this package imports ``findhub_gateway._vendor``. The vendored code is the
 GoogleFindMy-HA fork, pinned to a tag and copied byte for byte by ``scripts/sync_fork.py``;
 ``bootstrap.py`` loads it.
 """
+
+from findhub_gateway.google.backend import GoogleBackend, fetch_devices
+from findhub_gateway.google.session import read_auth_state
+
+__all__ = ["GoogleBackend", "fetch_devices", "read_auth_state"]

@@ -1,7 +1,9 @@
 import json
 
 from findhub_contract import PROBLEM_STATUS, ProblemCode
-from findhub_gateway.errors import ProblemError, problem_response
+
+from findhub_gateway.api.problems import problem_response
+from findhub_gateway.errors import ProblemError
 
 
 def test_problem_response_shape() -> None:

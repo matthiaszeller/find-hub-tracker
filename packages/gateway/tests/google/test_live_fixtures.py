@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from findhub_contract import ReportStatus
+
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.fcm import FcmPushChannel
 from findhub_gateway.google.mapping import device_from_row, report_from_row, type_name

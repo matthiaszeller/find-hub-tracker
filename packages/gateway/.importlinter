@@ -1,0 +1,83 @@
+[importlinter]
+root_package = findhub_gateway
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Layers point inward: app > api | google | demo > services > errors | clock
+type = layers
+layers =
+    findhub_gateway.app
+    findhub_gateway.api | findhub_gateway.google | findhub_gateway.demo
+    findhub_gateway.services
+    findhub_gateway.errors | findhub_gateway.clock
+ignored_imports =
+    # The watchdog and GoogleBackend still take the whole settings object (R11 passes
+    # WatchdogTimings and plain arguments from app/wiring.py).
+    findhub_gateway.services.watchdog -> findhub_gateway.app.settings
+    findhub_gateway.google.backend -> findhub_gateway.app.settings
+    findhub_gateway.api.app -> findhub_gateway.app.settings
+
+[importlinter:contract:fork-door]
+# _vendor is loaded with importlib and has no __init__, so grimp cannot see it; ruff TID251
+# (ruff.toml) bans static imports of findhub_gateway._vendor outside google/.
+name = Only google imports the fork loader
+type = forbidden
+source_modules =
+    findhub_gateway.app
+    findhub_gateway.api
+    findhub_gateway.demo
+    findhub_gateway.services
+    findhub_gateway.errors
+    findhub_gateway.clock
+forbidden_modules =
+    findhub_gateway.google.bootstrap
+    custom_components
+    homeassistant
+allow_indirect_imports = True
+ignored_imports =
+    # auth_cli drives the fork directly (R13 moves that into google/login.py).
+    findhub_gateway.app.auth_cli -> findhub_gateway.google.bootstrap
+
+[importlinter:contract:fastapi]
+name = Only api and app import fastapi
+type = forbidden
+source_modules =
+    findhub_gateway.services
+    findhub_gateway.google
+    findhub_gateway.demo
+    findhub_gateway.errors
+    findhub_gateway.clock
+forbidden_modules =
+    fastapi
+allow_indirect_imports = True
+
+[importlinter:contract:settings]
+name = Only app imports the settings module
+type = forbidden
+source_modules =
+    findhub_gateway.services
+    findhub_gateway.google
+    findhub_gateway.api
+    findhub_gateway.demo
+    findhub_gateway.errors
+    findhub_gateway.clock
+forbidden_modules =
+    findhub_gateway.app.settings
+allow_indirect_imports = True
+ignored_imports =
+    # Settings are still read outside app/ (R11 moves construction into app/wiring.py).
+    findhub_gateway.services.watchdog -> findhub_gateway.app.settings
+    findhub_gateway.google.backend -> findhub_gateway.app.settings
+    findhub_gateway.api.app -> findhub_gateway.app.settings
+
+[importlinter:contract:app-uses-google-package]
+name = app imports google only through its package
+type = forbidden
+source_modules =
+    findhub_gateway.app
+forbidden_modules =
+    findhub_gateway.google.*
+allow_indirect_imports = True
+ignored_imports =
+    # Same as the fork-door entry: removed by R13.
+    findhub_gateway.app.auth_cli -> findhub_gateway.google.bootstrap

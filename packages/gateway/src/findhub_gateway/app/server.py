@@ -8,16 +8,16 @@ import time
 import uvicorn
 
 from findhub_gateway.api import create_app
-from findhub_gateway.backend import Backend
-from findhub_gateway.fake import FakeGoogle
-from findhub_gateway.settings import GatewaySettings
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.demo import DemoBackend
+from findhub_gateway.services import Backend
 
 
 def build_backend(settings: GatewaySettings) -> Backend:
-    """Choose the backend: ``fake`` -> ``FakeGoogle.demo()``; ``google`` -> ``GoogleBackend``."""
+    """Choose the backend: ``fake`` -> ``DemoBackend``; ``google`` -> ``GoogleBackend``."""
     if settings.gateway_backend == "fake":
-        return FakeGoogle.demo()
-    from findhub_gateway.google.adapter import GoogleBackend
+        return DemoBackend()
+    from findhub_gateway.google import GoogleBackend
 
     return GoogleBackend(settings)
 

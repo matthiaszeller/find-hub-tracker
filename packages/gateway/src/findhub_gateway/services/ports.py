@@ -1,10 +1,30 @@
-"""The seam between API logic and Google (fake or real)."""
+"""The seams of the services: the Google backend and its push channel."""
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from findhub_contract import AuthState, Device, LocationReport
 
-from findhub_gateway.push import PushChannel
+
+@dataclass(frozen=True)
+class PushSnapshot:
+    """Point-in-time health of the push channel."""
+
+    healthy: bool
+    supervisor_running: bool
+    seconds_since_activity: float | None
+
+
+class PushChannel(Protocol):
+    """The FCM listener as seen by the gateway."""
+
+    def snapshot(self) -> PushSnapshot: ...
+
+    def nudge(self) -> None: ...
+
+    async def restart(self) -> None:
+        """Stop and start the listener; may raise; bounded by the caller."""
+        ...
 
 
 class Backend(Protocol):

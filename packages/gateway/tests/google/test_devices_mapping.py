@@ -8,11 +8,12 @@ from typing import Any
 
 import pytest
 from findhub_contract import AuthState, ProblemCode
+
+from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.adapter import GoogleBackend
+from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.mapping import device_from_row, type_name
-from findhub_gateway.settings import GatewaySettings
 
 
 def test_device_from_row_full() -> None:

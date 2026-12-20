@@ -7,11 +7,12 @@ from typing import Any
 
 import pytest
 from findhub_contract import ProblemCode, ReportSource, ReportStatus
+
+from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.adapter import GoogleBackend
+from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.mapping import report_from_row
-from findhub_gateway.settings import GatewaySettings
 
 from .conftest import FakeReceiver
 

@@ -6,8 +6,8 @@ from collections.abc import Callable
 
 from findhub_contract import Device, ProblemCode
 
-from findhub_gateway.backend import Backend
 from findhub_gateway.errors import ProblemError
+from findhub_gateway.services.ports import Backend
 
 
 class DeviceCatalog:

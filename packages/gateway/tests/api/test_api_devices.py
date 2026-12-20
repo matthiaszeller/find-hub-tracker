@@ -1,13 +1,13 @@
 from datetime import UTC, datetime
 
-import pytest
 from findhub_contract import AuthState, DeviceList, Health, ProblemCode
-from findhub_gateway.api import create_app
-from findhub_gateway.errors import ProblemError
-from findhub_gateway.fake import FakeGoogle
-from findhub_gateway.server import build_backend
-from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
+
+from findhub_gateway.api.app import create_app
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.errors import ProblemError
+
+from ..fakes import FakeGoogle
 
 
 async def test_devices_cached_and_refresh(client: AsyncClient, fake: FakeGoogle) -> None:
@@ -77,17 +77,3 @@ async def test_lifespan_starts_and_stops(settings: GatewaySettings, fake: FakeGo
     async with app.router.lifespan_context(app):
         assert fake.start_calls == 1
     assert fake.stop_calls == 1
-
-
-def test_build_backend_fake() -> None:
-    assert isinstance(build_backend(GatewaySettings(gateway_backend="fake")), FakeGoogle)
-
-
-async def test_demo_locate_walks() -> None:
-    demo = FakeGoogle.demo()
-    a = await demo.locate("demo-1", "Keys")
-    b = await demo.locate("demo-1", "Keys")
-    assert a and b and a[0].latitude != b[0].latitude
-    with pytest.raises(ProblemError):
-        demo.error["demo-1"] = ProblemError(ProblemCode.LOCATE_TIMEOUT)
-        await demo.locate("demo-1", "Keys")

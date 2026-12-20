@@ -2,9 +2,11 @@ import asyncio
 
 import pytest
 from findhub_contract import Device, ProblemCode
-from findhub_gateway.devices import DeviceCatalog
+
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.fake import FakeGoogle
+from findhub_gateway.services.devices import DeviceCatalog
+
+from ..fakes import FakeGoogle
 
 
 class Clock:

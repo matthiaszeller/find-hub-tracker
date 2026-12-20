@@ -8,10 +8,12 @@ from types import ModuleType
 
 import pytest
 from findhub_contract import Device
-from findhub_gateway.api import create_app
-from findhub_gateway.fake import FakeGoogle
-from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
+
+from findhub_gateway.api.app import create_app
+from findhub_gateway.app.settings import GatewaySettings
+
+from .fakes import FakeGoogle
 
 _real_connect = socket.socket.connect
 

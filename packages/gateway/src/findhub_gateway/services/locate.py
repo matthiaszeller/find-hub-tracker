@@ -14,10 +14,10 @@ from findhub_contract import (
     ProblemCode,
 )
 
-from findhub_gateway.backend import Backend
-from findhub_gateway.devices import DeviceCatalog
+from findhub_gateway.clock import utcnow
 from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
-from findhub_gateway.push import utcnow
+from findhub_gateway.services.devices import DeviceCatalog
+from findhub_gateway.services.ports import Backend
 
 log = logging.getLogger(__name__)
 

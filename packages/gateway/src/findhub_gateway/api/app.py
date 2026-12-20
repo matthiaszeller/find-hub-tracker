@@ -21,13 +21,16 @@ from findhub_contract import (
 )
 
 import findhub_gateway
-from findhub_gateway.backend import Backend
-from findhub_gateway.devices import DeviceCatalog
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError, problem_response
-from findhub_gateway.health import compose_health
-from findhub_gateway.locate import LocateService
-from findhub_gateway.push import PushWatchdog
-from findhub_gateway.settings import GatewaySettings
+from findhub_gateway.api.problems import problem_response
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
+from findhub_gateway.services import (
+    Backend,
+    DeviceCatalog,
+    LocateService,
+    PushWatchdog,
+    compose_health,
+)
 
 log = logging.getLogger(__name__)
 

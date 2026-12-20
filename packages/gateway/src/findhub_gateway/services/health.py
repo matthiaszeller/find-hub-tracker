@@ -2,7 +2,7 @@
 
 from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, PushHealth
 
-from findhub_gateway.push import PushWatchdog
+from findhub_gateway.services.watchdog import PushWatchdog
 
 
 def compose_health(auth: AuthState, watchdog: PushWatchdog | None, version: str) -> Health:

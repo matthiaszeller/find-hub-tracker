@@ -19,9 +19,8 @@ from typing import Any, Final
 import aiohttp
 from findhub_contract import AuthState
 
-from findhub_gateway.google.adapter import fetch_devices
+from findhub_gateway.google import fetch_devices, read_auth_state
 from findhub_gateway.google.bootstrap import fork_module, load_fork
-from findhub_gateway.google.session import read_auth_state
 
 _LOGGER = logging.getLogger(__name__)
 EXIT_OK: Final = 0

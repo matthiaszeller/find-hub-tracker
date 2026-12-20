@@ -3,7 +3,8 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from findhub_gateway.server import setup_logging
+
+from findhub_gateway.app.server import setup_logging
 
 
 @pytest.fixture

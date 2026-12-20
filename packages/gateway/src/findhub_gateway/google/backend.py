@@ -7,14 +7,14 @@ from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 
+from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
 from findhub_gateway.google.bootstrap import fork_module
-from findhub_gateway.google.errors import map_exception
+from findhub_gateway.google.error_map import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
 from findhub_gateway.google.mapping import device_from_row, report_from_row, type_name
 from findhub_gateway.google.session import GoogleSession, read_auth_state
-from findhub_gateway.push import PushChannel
-from findhub_gateway.settings import GatewaySettings
+from findhub_gateway.services import PushChannel
 
 _LOGGER = logging.getLogger(__name__)
 

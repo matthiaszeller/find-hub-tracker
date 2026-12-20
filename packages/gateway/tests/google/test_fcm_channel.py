@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from findhub_gateway.google import fcm
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError, ReceiverProxy

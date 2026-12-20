@@ -6,13 +6,14 @@ from typing import Any
 
 import pytest
 from findhub_contract import ProblemCode
-from findhub_gateway.api import create_app
+from httpx import ASGITransport, AsyncClient
+
+from findhub_gateway.api.app import create_app
+from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.adapter import GoogleBackend
+from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession
-from findhub_gateway.settings import GatewaySettings
-from httpx import ASGITransport, AsyncClient
 
 from .conftest import FakeReceiver
 

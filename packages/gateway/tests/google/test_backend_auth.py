@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 from findhub_contract import AuthState
+
+from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.google.adapter import GoogleBackend
+from findhub_gateway.google.backend import GoogleBackend
 from findhub_gateway.google.session import GoogleSession
-from findhub_gateway.settings import GatewaySettings
 
 
 async def test_auth_state_frozen_when_start_skipped(tmp_path: Path) -> None:

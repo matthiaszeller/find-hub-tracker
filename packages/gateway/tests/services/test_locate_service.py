@@ -10,10 +10,12 @@ from findhub_contract import (
     ReportSource,
     ReportStatus,
 )
-from findhub_gateway.devices import DeviceCatalog
+
 from findhub_gateway.errors import ProblemError
-from findhub_gateway.fake import FakeGoogle
-from findhub_gateway.locate import LocateService
+from findhub_gateway.services.devices import DeviceCatalog
+from findhub_gateway.services.locate import LocateService
+
+from ..fakes import FakeGoogle
 
 
 def report(minutes_ago: int, lat: float = 48.0) -> LocationReport:

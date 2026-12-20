@@ -8,7 +8,7 @@ from typing import Any
 
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession
-from findhub_gateway.push import PushSnapshot
+from findhub_gateway.services import PushSnapshot
 
 _LOGGER = logging.getLogger(__name__)
 _STOP_TIMEOUT_S = 10

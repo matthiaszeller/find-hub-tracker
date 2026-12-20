@@ -9,13 +9,14 @@ from typing import Any
 import aiohttp
 import pytest
 from findhub_contract import AuthState, ProblemCode
-from findhub_gateway.api import create_app
-from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
-from findhub_gateway.google.adapter import GoogleBackend
-from findhub_gateway.google.bootstrap import fork_module
-from findhub_gateway.google.errors import map_exception
-from findhub_gateway.settings import GatewaySettings
 from httpx import ASGITransport, AsyncClient
+
+from findhub_gateway.api.app import create_app
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.errors import AUTH_REQUIRED_DETAIL, ProblemError
+from findhub_gateway.google.backend import GoogleBackend
+from findhub_gateway.google.bootstrap import fork_module
+from findhub_gateway.google.error_map import map_exception
 
 _DECRYPT = "NovaApi.ExecuteAction.LocateTracker.decrypt_locations"
 _LOC = "NovaApi.ExecuteAction.LocateTracker.location_request"

@@ -2,9 +2,11 @@ import asyncio
 from datetime import UTC, datetime
 
 from findhub_contract import HealthStatus
-from findhub_gateway.fake import FakePushChannel
-from findhub_gateway.push import PushWatchdog
-from findhub_gateway.settings import GatewaySettings
+
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.services import PushWatchdog
+
+from ..fakes import FakePushChannel
 
 
 class Rig:

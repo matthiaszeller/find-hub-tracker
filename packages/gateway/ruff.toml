@@ -1,0 +1,28 @@
+extend = "../../pyproject.toml"
+
+[lint]
+extend-select = ["C901", "PLR0913", "PLR0915"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 5
+
+[lint.per-file-ignores]
+"src/findhub_gateway/google/**" = ["TID251"]  # the one place allowed to import _vendor
+# Existing violations, each removed by the named phase (R14 checks none is left).
+"src/findhub_gateway/api/app.py" = ["C901"]  # create_app: split into wiring, routers, handlers (R11)
+"src/findhub_gateway/google/error_map.py" = ["C901"]  # map_exception: table-driven mapper (R12)
+"tests/**" = ["T20", "TID252"]  # tests reach tests/fakes.py with ``..fakes``
+# R14: fix, or record as an owner-approved exemption in code-style.md §8
+"tests/app/test_auth_cli.py" = ["C901"]
+# R14: fix, or record as an owner-approved exemption in code-style.md §8
+"tests/google/test_error_mapping.py" = ["PLR0913"]
+# R14: fix, or record as an owner-approved exemption in code-style.md §8
+"scripts/capture_fixtures.py" = ["PLR0915"]
+# R14: fix, or record as an owner-approved exemption in code-style.md §8
+"scripts/sync_fork.py" = ["C901", "PLR0913", "PLR0915"]
+
+[lint.flake8-tidy-imports.banned-api]
+"findhub_gateway._vendor".msg = "Only findhub_gateway/google/ imports the vendored fork (CLAUDE.md invariant)."

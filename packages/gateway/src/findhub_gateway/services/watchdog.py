@@ -1,46 +1,20 @@
-"""Push channel interface and the watchdog that keeps it alive."""
+"""The watchdog that keeps the push channel alive."""
 
 import asyncio
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from datetime import datetime, timedelta
 
 from findhub_contract import HealthStatus, PushHealth
 
-from findhub_gateway.settings import GatewaySettings
+from findhub_gateway.app.settings import GatewaySettings
+from findhub_gateway.clock import utcnow
+from findhub_gateway.services.ports import PushChannel, PushSnapshot
 
 log = logging.getLogger(__name__)
 
 RESTART_BACKOFF_START_S = 30
-
-
-def utcnow() -> datetime:
-    """Current time as aware UTC."""
-    return datetime.now(UTC)
-
-
-@dataclass(frozen=True)
-class PushSnapshot:
-    """Point-in-time health of the push channel."""
-
-    healthy: bool
-    supervisor_running: bool
-    seconds_since_activity: float | None
-
-
-class PushChannel(Protocol):
-    """The FCM listener as seen by the gateway."""
-
-    def snapshot(self) -> PushSnapshot: ...
-
-    def nudge(self) -> None: ...
-
-    async def restart(self) -> None:
-        """Stop and start the listener; may raise; bounded by the caller."""
-        ...
 
 
 class PushWatchdog:
