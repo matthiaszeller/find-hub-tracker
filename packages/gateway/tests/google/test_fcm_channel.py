@@ -48,7 +48,7 @@ async def channel(
     monkeypatch.setitem(token_cache._STATE, "default_entry_id", None)
     path = tmp_path / "secrets.json"
     path.write_text('{"aas_token": "a", "shared_key": "k"}')
-    session = GoogleSession(path)
+    session = GoogleSession(path, fork_log_level="WARNING")
     await session.open()
     yield FcmPushChannel(session)
     await session.close()
@@ -104,9 +104,38 @@ async def test_stop_is_bounded(
         await asyncio.sleep(30)
 
     monkeypatch.setattr(fake_receiver, "async_stop", hang)
-    monkeypatch.setattr(fcm, "_STOP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(fcm, "RECEIVER_STOP_TIMEOUT_S", 0.05)
     await channel.start()
     await asyncio.wait_for(channel.stop(), 5)
+
+
+async def test_stop_unregisters_the_receiver_provider(
+    channel: FcmPushChannel, fake_receiver: FakeReceiver
+) -> None:
+    state = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")._fcm_receiver_state
+    await channel.start()
+    assert state["getter"] is not None
+    await channel.stop()
+    assert state["getter"] is None
+
+
+async def test_start_cancelled_by_its_timeout_leaves_nothing_running(
+    channel: FcmPushChannel, fake_receiver: FakeReceiver, fork: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+
+    async def slow_setup(cache: object) -> FakeReceiver:
+        await release.wait()
+        return fake_receiver
+
+    monkeypatch.setattr(fork, "_setup_fcm_receiver", slow_setup)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await channel.start()
+    assert not channel.snapshot().healthy
+    release.set()  # the fork's setup finishes after the start was given up
+    await channel.stop()
+    assert fake_receiver.stopped == 1
 
 
 async def test_stopped_channel_has_no_proxy(
@@ -116,3 +145,29 @@ async def test_stopped_channel_has_no_proxy(
     await channel.stop()
     with pytest.raises(PushNotStartedError):
         _ = channel.proxy
+
+
+async def test_stop_while_the_setup_hangs_does_not_cancel_it(
+    channel: FcmPushChannel, fake_receiver: FakeReceiver, fork: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+    cancelled: list[None] = []
+
+    async def slow_setup(cache: object) -> FakeReceiver:
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.append(None)
+            raise
+        return fake_receiver
+
+    monkeypatch.setattr(fork, "_setup_fcm_receiver", slow_setup)
+    monkeypatch.setattr(fcm, "RECEIVER_STOP_TIMEOUT_S", 0.05)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.02):
+            await channel.start()
+    await asyncio.wait_for(channel.stop(), 5)  # gives up waiting, does not hang
+    assert not cancelled
+    release.set()  # the setup finishes later; its receiver is stopped in the background
+    await asyncio.sleep(0.1)
+    assert fake_receiver.stopped == 1

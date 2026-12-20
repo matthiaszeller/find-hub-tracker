@@ -342,12 +342,12 @@ async def _wait_healthy(channel: Any, seconds: float) -> bool:
 
 async def capture(args: argparse.Namespace) -> int:
     """Run the live capture and write the anonymized files."""
-    from findhub_gateway.google.bootstrap import fork_module
+    from findhub_gateway.google.bootstrap import FORK_LOG_LEVEL, fork_module
     from findhub_gateway.google.fcm import FcmPushChannel
     from findhub_gateway.google.session import GoogleSession
 
     tag = pinned_tag()
-    session = GoogleSession(args.secrets)
+    session = GoogleSession(args.secrets, fork_log_level=FORK_LOG_LEVEL)
     channel: FcmPushChannel | None = None
     raw_devices: list[dict[str, Any]] = []
     raw_locations: dict[str, dict[str, Any]] = {}

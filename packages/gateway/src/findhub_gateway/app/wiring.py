@@ -6,7 +6,7 @@ from collections.abc import Callable
 from findhub_gateway.app.settings import GatewaySettings
 from findhub_gateway.clock import utcnow
 from findhub_gateway.demo import DemoBackend
-from findhub_gateway.google import GoogleBackend, GoogleSession
+from findhub_gateway.google import FcmPushChannel, GoogleBackend, GoogleSession
 from findhub_gateway.services import (
     Backend,
     DeviceCatalog,
@@ -20,7 +20,7 @@ from findhub_gateway.services import (
 def build_google_backend(settings: GatewaySettings) -> GoogleBackend:
     """The real backend over the secrets file named in ``settings``."""
     session = GoogleSession(settings.secrets_path, fork_log_level=settings.fork_log_level)
-    return GoogleBackend(session, devices_timeout_s=settings.devices_timeout_s)
+    return GoogleBackend(session, FcmPushChannel(session))
 
 
 def build_backend(settings: GatewaySettings) -> Backend:
@@ -48,8 +48,6 @@ def assemble_services(
 ) -> GatewayServices:
     """Build the services around ``backend``; ``on_give_up`` fires if push never recovers."""
     watchdog = PushWatchdog(backend.push_channel, watchdog_timings(settings), on_give_up=on_give_up)
-    if (set_hook := getattr(backend, "set_push_failure_hook", None)) is not None:
-        set_hook(watchdog.report_failure)  # optional: only the Google backend reports push errors
     catalog = DeviceCatalog(
         backend, ttl_s=settings.device_cache_ttl_s, timeout_s=settings.devices_timeout_s
     )
@@ -57,7 +55,7 @@ def assemble_services(
         backend,
         catalog,
         max_concurrent=settings.max_concurrent_locates,
-        push_ready=watchdog.is_ready,
+        push=watchdog,
     )
     return GatewayServices(
         backend=backend,

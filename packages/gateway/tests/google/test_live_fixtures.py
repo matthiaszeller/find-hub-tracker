@@ -69,7 +69,7 @@ def _parse(snapshots: Any, tmp_path: Path) -> Any:
         def get_health_snapshots(self) -> Any:
             return snapshots
 
-    channel = FcmPushChannel(GoogleSession(tmp_path / "secrets.json"))
+    channel = FcmPushChannel(GoogleSession(tmp_path / "secrets.json", fork_log_level="WARNING"))
     channel._receiver = Receiver()
     return channel.snapshot()
 

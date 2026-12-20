@@ -27,6 +27,19 @@ class PushChannel(Protocol):
         ...
 
 
+class PushStatus(Protocol):
+    """What the locate service needs of the push watchdog.
+
+    A seam so tests can set readiness and count reported failures without running a watchdog.
+    """
+
+    def is_ready(self) -> bool: ...
+
+    def report_failure(self) -> None:
+        """A locate saw a push problem: check the channel now."""
+        ...
+
+
 class Backend(Protocol):
     """What the API needs from Google. Methods raise ``errors.ProblemError`` only."""
 

@@ -95,12 +95,29 @@ async def test_backoff_caps() -> None:
     assert max(g for g in gaps if g) == 600
 
 
-async def test_supervisor_death_restarts_at_once_and_recovery_resets() -> None:
+async def test_supervisor_blip_waits_one_check_before_restarting() -> None:
+    r = Rig()
+    assert r.channel
+    r.channel.healthy = False
+    r.channel.supervisor_running = False
+    await r.at(0)  # the supervisor is reconnecting by itself
+    assert r.channel.restarts == 0
+    r.channel.supervisor_running = True
+    await r.at(15)
+    r.channel.supervisor_running = False
+    await r.at(15)  # a new blip, not two in a row
+    assert r.channel.restarts == 0
+    await r.at(15)  # still down on the next check
+    assert r.channel.restarts == 1
+
+
+async def test_supervisor_death_restarts_and_recovery_resets() -> None:
     r = Rig()
     assert r.channel
     r.channel.healthy = False
     r.channel.supervisor_running = False
     await r.at(0)
+    await r.at(15)
     assert r.channel.restarts == 1
     r.channel.healthy = True
     r.channel.supervisor_running = True
@@ -117,6 +134,7 @@ async def test_supervisor_death_restarts_at_once_and_recovery_resets() -> None:
     r.channel.healthy = False
     r.channel.supervisor_running = False
     await r.at(1)
+    await r.at(1)
     assert r.channel.restarts == 2  # backoff was reset
 
 
@@ -131,6 +149,7 @@ async def test_failing_restart_is_survived() -> None:
     r.channel.healthy = False
     r.channel.supervisor_running = False
     await r.at(0)
+    await r.at(15)
     assert r.dog.push_health().restarts == 1
 
 
@@ -167,7 +186,7 @@ async def test_startup_grace_defers_restart() -> None:
     assert r.dog.status() is HealthStatus.DEGRADED
     await r.at(29)  # 59 s
     assert r.channel.restarts == 0
-    await r.at(1)  # 60 s: grace over
+    await r.at(1)  # 60 s: grace over; the supervisor has been down for several checks
     assert r.channel.restarts == 1
 
 
@@ -178,4 +197,20 @@ async def test_no_grace_after_healthy_seen() -> None:
     r.channel.healthy = False
     r.channel.supervisor_running = False
     await r.at(1)
+    assert r.channel.restarts == 0  # one blip
+    await r.at(1)
     assert r.channel.restarts == 1
+
+
+async def test_restart_gives_the_new_receiver_one_check_of_allowance() -> None:
+    r = Rig()
+    assert r.channel
+    r.channel.healthy = False
+    r.channel.supervisor_running = False
+    await r.at(0)
+    await r.at(15)
+    assert r.channel.restarts == 1
+    await r.at(30)  # backoff over; the restarted supervisor is not up yet: one blip
+    assert r.channel.restarts == 1
+    await r.at(15)
+    assert r.channel.restarts == 2

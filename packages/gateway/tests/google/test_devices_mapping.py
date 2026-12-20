@@ -1,6 +1,5 @@
 """Device mapping and ``GoogleBackend.list_devices`` over a built protobuf."""
 
-import asyncio
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
@@ -119,26 +118,6 @@ async def test_list_devices_failure_maps_to_upstream_error(
 
     monkeypatch.setattr(nbe, "async_request_device_list", boom)
     backend = build_google_backend(GatewaySettings(secrets_path=secrets))
-    await backend.start()
-    try:
-        with pytest.raises(ProblemError) as err:
-            await backend.list_devices()
-    finally:
-        await backend.stop()
-    assert err.value.code is ProblemCode.UPSTREAM_ERROR
-
-
-async def test_list_devices_timeout_is_upstream_error(
-    secrets: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
-
-    async def hang(**kwargs: Any) -> str:
-        await asyncio.sleep(30)
-        return ""
-
-    monkeypatch.setattr(nbe, "async_request_device_list", hang)
-    backend = build_google_backend(GatewaySettings(secrets_path=secrets, devices_timeout_s=0.05))
     await backend.start()
     try:
         with pytest.raises(ProblemError) as err:

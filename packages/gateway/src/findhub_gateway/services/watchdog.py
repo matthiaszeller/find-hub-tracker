@@ -51,6 +51,7 @@ class PushWatchdog:
         self._unhealthy_since: float | None = None
         self._first_check_at: float | None = None
         self._seen_healthy = False
+        self._supervisor_was_down = False
         self._next_restart_at = 0.0
         self._backoff_s: float = RESTART_BACKOFF_START_S
         self._gave_up = False
@@ -86,6 +87,10 @@ class PushWatchdog:
         snap = channel.snapshot()
         self._snapshot = snap
         now = self._mono()
+        # The fork's supervisor is briefly "not running" while it reconnects by itself: only
+        # a second check in a row counts as dead.
+        supervisor_dead = self._supervisor_was_down and not snap.supervisor_running
+        self._supervisor_was_down = not snap.supervisor_running
         if self._first_check_at is None:
             self._first_check_at = now
         if snap.healthy:
@@ -102,9 +107,7 @@ class PushWatchdog:
         age = now - self._unhealthy_since
         if age >= self._t.nudge_after_s:
             channel.nudge()
-        if (
-            not snap.supervisor_running or age >= self._t.restart_after_s
-        ) and now >= self._next_restart_at:
+        if (supervisor_dead or age >= self._t.restart_after_s) and now >= self._next_restart_at:
             await self._restart(channel, now)
         if age >= self._t.exit_after_s and not self._gave_up:
             self._gave_up = True
@@ -113,6 +116,7 @@ class PushWatchdog:
 
     async def _restart(self, channel: PushChannel, now: float) -> None:
         self._restarts += 1
+        self._supervisor_was_down = False  # the new receiver gets the one-check allowance too
         self._next_restart_at = now + self._backoff_s
         self._backoff_s = min(self._backoff_s * 2, self._t.restart_backoff_max_s)
         log.warning("restarting push channel (attempt %d)", self._restarts)

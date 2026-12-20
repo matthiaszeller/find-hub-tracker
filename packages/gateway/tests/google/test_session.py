@@ -48,7 +48,7 @@ def test_read_auth_state_no_file(tmp_path: Path) -> None:
 
 async def test_open_and_close(tmp_path: Path) -> None:
     path = _write(tmp_path, {"aas_token": "a", "shared_key": "k", "username": "u@example.com"})
-    session = GoogleSession(path)
+    session = GoogleSession(path, fork_log_level="WARNING")
     await session.open()
     try:
         assert not session.http.closed
@@ -69,7 +69,7 @@ async def test_open_clears_stale_adm_token(tmp_path: Path) -> None:
             "adm_token_u@example.com": "old",
         },
     )
-    session = GoogleSession(path)
+    session = GoogleSession(path, fork_log_level="WARNING")
     await session.open()
     try:
         assert await session.cache.get("adm_token_u@example.com") is None

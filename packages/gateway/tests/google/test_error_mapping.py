@@ -33,99 +33,86 @@ def _auth_failed() -> BaseException:
     return import_module("homeassistant.exceptions").ConfigEntryAuthFailed("x")  # type: ignore[no-any-return]
 
 
-# (builder, code, push failure reported, session state afterwards)
-_ROWS: list[tuple[str, Callable[[], BaseException], ProblemCode, bool, AuthState | None]] = [
+# (builder, code, credential state it implies)
+_ROWS: list[tuple[str, Callable[[], BaseException], ProblemCode, AuthState | None]] = [
     (
         "no_fcm_token",
         _make(_LOC, "LocationRequestNotAcceptedError", stage="no_fcm_token"),
         ProblemCode.PUSH_UNAVAILABLE,
-        True,
         None,
     ),
     (
         "fcm_registration_failed",
         _make(_LOC, "LocationRequestNotAcceptedError", stage="fcm_registration_failed"),
         ProblemCode.PUSH_UNAVAILABLE,
-        True,
         None,
     ),
     (
         "provider_missing",
         lambda: RuntimeError("FCM receiver provider has not been registered."),
         ProblemCode.PUSH_UNAVAILABLE,
-        True,
         None,
     ),
     (
         "provider_none",
         lambda: RuntimeError("FCM receiver provider returned None."),
         ProblemCode.PUSH_UNAVAILABLE,
-        True,
         None,
     ),
     (
         "rate_limited",
         _make(_LOC, "LocationRequestNotAcceptedError", stage="rate_limited"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "server_error",
         _make(_LOC, "LocationRequestNotAcceptedError", stage="server_error", status=500),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "nova_auth_permanent",
         _make("NovaApi.nova_request", "NovaAuthPermanentError", 401),
         ProblemCode.AUTH_REQUIRED,
-        False,
         AuthState.REVOKED,
     ),
     (
         "spot_auth_permanent",
         _make("SpotApi.spot_request", "SpotAuthPermanentError"),
         ProblemCode.AUTH_REQUIRED,
-        False,
         AuthState.REVOKED,
     ),
     (
         "invalid_aas",
         _make("Auth.token_retrieval", "InvalidAasTokenError"),
         ProblemCode.AUTH_REQUIRED,
-        False,
         AuthState.REVOKED,
     ),
-    ("config_entry_auth_failed", _auth_failed, ProblemCode.AUTH_REQUIRED, False, AuthState.REVOKED),
+    ("config_entry_auth_failed", _auth_failed, ProblemCode.AUTH_REQUIRED, AuthState.REVOKED),
     (
         "shared_key_missing",
         _make(_DECRYPT, "SharedKeyMissingError"),
         ProblemCode.AUTH_REQUIRED,
-        False,
         AuthState.INCOMPLETE,
     ),
-    ("decryption", _make(_DECRYPT, "DecryptionError"), ProblemCode.DECRYPT_FAILED, False, None),
+    ("decryption", _make(_DECRYPT, "DecryptionError"), ProblemCode.DECRYPT_FAILED, None),
     (
         "shared_key_mismatch",
         _make(_DECRYPT, "SharedKeyMismatchError"),
         ProblemCode.DECRYPT_FAILED,
-        False,
         None,
     ),
     (
         "stale_owner_key",
         _make(_DECRYPT, "StaleOwnerKeyError"),
         ProblemCode.DECRYPT_FAILED,
-        False,
         None,
     ),
     (
         "owner_key_invalid",
         _make(_DECRYPT, "OwnerKeyInvalidError"),
         ProblemCode.DECRYPT_FAILED,
-        False,
         None,
     ),
     (
@@ -139,86 +126,75 @@ _ROWS: list[tuple[str, Callable[[], BaseException], ProblemCode, bool, AuthState
             remedy="login",
         ),
         ProblemCode.DECRYPT_FAILED,
-        False,
         None,
     ),
     (
         "own_report_identity",
         _make(_DECRYPT, "OwnReportIdentityMismatchError"),
         ProblemCode.DECRYPT_FAILED,
-        False,
         None,
     ),
     (
         "owner_key_transient",
         _make(_DECRYPT, "OwnerKeyLookupTransientError"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "nova_error",
         _make("NovaApi.nova_request", "NovaError"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "nova_auth_transient",
         _make("NovaApi.nova_request", "NovaAuthError", 401),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "nova_rate_limit",
         _make("NovaApi.nova_request", "NovaRateLimitError"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "spot_error",
         _make("SpotApi.spot_request", "SpotNetworkError"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "spot_empty",
         _make("SpotApi.GetEidInfoForE2eeDevices.get_eid_info_request", "SpotApiEmptyResponseError"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
     (
         "aiohttp",
         lambda: aiohttp.ClientConnectionError("x"),
         ProblemCode.UPSTREAM_ERROR,
-        False,
         None,
     ),
-    ("timeout", lambda: TimeoutError(), ProblemCode.UPSTREAM_ERROR, False, None),
+    ("timeout", lambda: TimeoutError(), ProblemCode.UPSTREAM_ERROR, None),
     (
         "missing_cache",
         _make("exceptions", "MissingTokenCacheError"),
         ProblemCode.INTERNAL_ERROR,
-        False,
         None,
     ),
     (
         "missing_namespace",
         _make("exceptions", "MissingNamespaceError"),
         ProblemCode.INTERNAL_ERROR,
-        False,
         None,
     ),
-    ("anything_else", lambda: ValueError("boom"), ProblemCode.INTERNAL_ERROR, False, None),
+    ("anything_else", lambda: ValueError("boom"), ProblemCode.INTERNAL_ERROR, None),
 ]
 
 
 @pytest.mark.parametrize(
-    ("build", "code", "push_failure", "state"),
+    ("build", "code", "state"),
     [pytest.param(*row[1:], id=row[0]) for row in _ROWS],
 )
 def test_error_table(
@@ -226,31 +202,27 @@ def test_error_table(
     fork: Any,
     build: Callable[[], BaseException],
     code: ProblemCode,
-    push_failure: bool,
     state: AuthState | None,
 ) -> None:
-    failures: list[None] = []
-    lost: list[AuthState] = []
-    err = map_exception(build(), lost.append, lambda: failures.append(None))
+    err, auth_lost = map_exception(build())
     assert err.code is code
     if code is ProblemCode.AUTH_REQUIRED:
         assert err.detail is not None
         assert err.detail.endswith(AUTH_REQUIRED_DETAIL)
-    assert bool(failures) is push_failure
-    assert lost == ([state] if state else [])
+    assert auth_lost is state
 
 
 def test_cancelled_error_is_reraised(tmp_path: Path, fork: Any) -> None:
     with pytest.raises(asyncio.CancelledError):
-        map_exception(asyncio.CancelledError(), lambda _: None, lambda: None)
+        map_exception(asyncio.CancelledError())
 
 
 def test_gateway_error_passes_through(tmp_path: Path, fork: Any) -> None:
     original = ProblemError(ProblemCode.DEVICE_NOT_FOUND)
-    assert map_exception(original, lambda _: None, lambda: None) is original
+    assert map_exception(original).error is original
 
 
-async def test_api_flow_revoked_flips_health_and_push_failure_reaches_watchdog(
+async def test_api_flow_revoked_flips_health_and_push_failure_wakes_watchdog(
     tmp_path: Path, fork: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     token_cache = fork_module("Auth.token_cache")
@@ -273,7 +245,10 @@ async def test_api_flow_revoked_flips_health_and_push_failure_reaches_watchdog(
         fork_module("NovaApi.ListDevices.nbe_list_devices"), "async_request_device_list", devices
     )
     backend = build_google_backend(settings)
-    app = create_app(assemble_services(backend, settings), token=None)
+    services = assemble_services(backend, settings)
+    wakes: list[None] = []
+    monkeypatch.setattr(services.watchdog, "report_failure", lambda: wakes.append(None))
+    app = create_app(services, token=None)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://gw") as client,
@@ -285,6 +260,7 @@ async def test_api_flow_revoked_flips_health_and_push_failure_reaches_watchdog(
         response = await client.post("/v1/devices/cid-keys/locate")
         assert response.status_code == 503
         assert response.json()["code"] == "push_unavailable"
+        assert wakes == [None]  # LocateService told the watchdog
 
         outcome[0] = _auth_failed()
         response = await client.post("/v1/devices/cid-keys/locate")
@@ -304,10 +280,3 @@ class GoogleBackendDevices:
         keys.userDefinedDeviceName = "Keys"
         keys.identifierInformation.canonicIds.canonicId.add(id="cid-keys")
         return device_list.SerializeToString().hex()
-
-
-def test_create_app_hands_watchdog_failure_hook_to_backend(tmp_path: Path) -> None:
-    settings = GatewaySettings(secrets_path=tmp_path / "s.json")
-    backend = build_google_backend(settings)
-    create_app(assemble_services(backend, settings), token=None)
-    assert backend._on_push_failure.__name__ == "report_failure"

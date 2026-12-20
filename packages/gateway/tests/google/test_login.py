@@ -72,7 +72,7 @@ def fake_fork(monkeypatch: pytest.MonkeyPatch) -> FakeFork:
         "CACHE_TIMEOUT_S",
         "PUSH_REGISTRATION_TIMEOUT_S",
         "DEVICE_LIST_TIMEOUT_S",
-        "STOP_TIMEOUT_S",
+        "RECEIVER_STOP_TIMEOUT_S",
     ):
         monkeypatch.setattr(login, name, 0.01)
     return fake

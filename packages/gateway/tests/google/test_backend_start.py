@@ -5,15 +5,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from findhub_contract import ProblemCode
+from findhub_contract import HealthStatus, ProblemCode
 from httpx import ASGITransport, AsyncClient
 
 from findhub_gateway.api.app import create_app
 from findhub_gateway.app.settings import GatewaySettings
-from findhub_gateway.app.wiring import build_google_backend, build_services
+from findhub_gateway.app.wiring import build_google_backend, build_services, watchdog_timings
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.session import GoogleSession
+from findhub_gateway.services import PushWatchdog
 
 from .conftest import FakeReceiver
 
@@ -95,4 +96,26 @@ async def test_stopped_channel_locate_is_push_unavailable(
     with pytest.raises(ProblemError) as exc:
         await backend.locate("d1", "Keys")
     assert exc.value.code is ProblemCode.PUSH_UNAVAILABLE
+    await backend.stop()
+
+
+async def test_watchdog_gives_up_after_a_failed_start(
+    secrets: Path, fake_receiver: FakeReceiver, failing_open: OpenSwitch
+) -> None:
+    backend = build_google_backend(GatewaySettings(secrets_path=secrets))
+    await backend.start()
+    clock = [0.0]
+    gave_up: list[None] = []
+    watchdog = PushWatchdog(
+        backend.push_channel,
+        watchdog_timings(GatewaySettings(secrets_path=secrets, push_startup_grace_s=0)),
+        on_give_up=lambda: gave_up.append(None),
+        mono=lambda: clock[0],
+    )
+    await watchdog.check_once()
+    assert watchdog.status() is HealthStatus.DEGRADED
+    clock[0] += 1000  # past push_exit_after_s
+    await watchdog.check_once()
+    assert watchdog.status() is HealthStatus.DOWN
+    assert gave_up == [None]
     await backend.stop()

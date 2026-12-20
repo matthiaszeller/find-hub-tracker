@@ -6,10 +6,12 @@ GoogleFindMy-HA fork, pinned to a tag and copied byte for byte by ``scripts/sync
 """
 
 from findhub_gateway.google.backend import GoogleBackend
+from findhub_gateway.google.fcm import FcmPushChannel
 from findhub_gateway.google.login import finish_login, prepare_fork, sign_in
 from findhub_gateway.google.session import GoogleSession, read_auth_state
 
 __all__ = [
+    "FcmPushChannel",
     "GoogleBackend",
     "GoogleSession",
     "finish_login",

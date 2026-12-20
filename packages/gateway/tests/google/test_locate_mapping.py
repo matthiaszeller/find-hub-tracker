@@ -146,6 +146,8 @@ async def test_locate_empty_without_push_is_timeout(
     with pytest.raises(ProblemError) as err:
         await backend.locate("d1", "Keys")
     assert err.value.code is ProblemCode.LOCATE_TIMEOUT
+    limit_s = fork_module("const").LOCATION_REQUEST_TIMEOUT_S
+    assert err.value.detail == f"accepted, no push within {limit_s} s"
 
 
 async def test_locate_empty_with_push_is_empty(

@@ -28,9 +28,27 @@ def report(minutes_ago: int, lat: float = 48.0) -> LocationReport:
     )
 
 
-def make(fake: FakeGoogle, *, cap: int = 4, ready: bool = True) -> LocateService:
+class FakePushStatus:
+    """Stands in for the watchdog: a ready flag and a count of reported failures."""
+
+    def __init__(self, *, ready: bool = True) -> None:
+        self.ready = ready
+        self.failures = 0
+
+    def is_ready(self) -> bool:
+        return self.ready
+
+    def report_failure(self) -> None:
+        self.failures += 1
+
+
+def make(
+    fake: FakeGoogle, *, cap: int = 4, ready: bool = True, push: FakePushStatus | None = None
+) -> LocateService:
     catalog = DeviceCatalog(fake, ttl_s=60, timeout_s=5)
-    return LocateService(fake, catalog, max_concurrent=cap, push_ready=lambda: ready)
+    return LocateService(
+        fake, catalog, max_concurrent=cap, push=push or FakePushStatus(ready=ready)
+    )
 
 
 async def test_coalesces_concurrent_calls() -> None:
@@ -45,7 +63,6 @@ async def test_coalesces_concurrent_calls() -> None:
     # newest first, duplicate dropped
     assert len(results[0].reports) == 2
     assert results[0].reports[0].observed_at > results[0].reports[1].observed_at
-    assert svc.in_flight() == 0
 
 
 async def test_concurrency_cap() -> None:
@@ -70,7 +87,6 @@ async def test_concurrency_cap() -> None:
     svc = make(fake, cap=2)
     await asyncio.gather(*(svc.locate(d.id, 5) for d in devices))
     assert peak == 2
-    assert svc.in_flight() == 0
 
 
 async def test_queued_call_times_out() -> None:
@@ -84,7 +100,6 @@ async def test_queued_call_times_out() -> None:
     assert exc.value.code is ProblemCode.LOCATE_TIMEOUT
     await first
     assert fake.locate_calls.get("b", 0) == 0
-    assert svc.in_flight() == 0
 
 
 async def test_joiner_outlives_creator_timeout() -> None:
@@ -139,11 +154,9 @@ async def test_shared_task_cancelled_when_last_waiter_leaves() -> None:
     a.cancel()
     await asyncio.sleep(0.02)
     assert not cancelled.is_set()  # b still waits
-    assert svc.in_flight() == 1
     b.cancel()
     async with asyncio.timeout(1):
         await cancelled.wait()
-    assert svc.in_flight() == 0
 
 
 async def test_backend_error_propagates_to_all() -> None:
@@ -157,7 +170,30 @@ async def test_backend_error_propagates_to_all() -> None:
     for o in outcomes:
         assert isinstance(o, ProblemError)
         assert o.code is ProblemCode.DECRYPT_FAILED
-    assert svc.in_flight() == 0
+
+
+async def test_push_unavailable_is_reported_to_the_watchdog_once_per_shared_call() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.delay_s["d1"] = 0.02
+    fake.error["d1"] = ProblemError(ProblemCode.PUSH_UNAVAILABLE, "no token")
+    push = FakePushStatus()
+    svc = make(fake, push=push)
+    outcomes = await asyncio.gather(
+        svc.locate("d1", 5), svc.locate("d1", 5), return_exceptions=True
+    )
+    assert all(
+        isinstance(o, ProblemError) and o.code is ProblemCode.PUSH_UNAVAILABLE for o in outcomes
+    )
+    assert push.failures == 1
+
+
+async def test_other_problems_are_not_push_failures() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.error["d1"] = ProblemError(ProblemCode.DECRYPT_FAILED, "bad key")
+    push = FakePushStatus()
+    with pytest.raises(ProblemError):
+        await make(fake, push=push).locate("d1", 5)
+    assert push.failures == 0
 
 
 async def test_unknown_device() -> None:
@@ -178,3 +214,35 @@ async def test_push_not_ready_and_auth() -> None:
         await svc.locate("d1", 5)
     assert exc.value.code is ProblemCode.AUTH_REQUIRED
     assert fake.locate_calls == {}
+
+
+async def test_second_locate_after_success_calls_the_backend_again() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.reports["d1"] = [report(1)]
+    svc = make(fake)
+    await svc.locate("d1", 5)
+    await svc.locate("d1", 5)
+    assert fake.locate_calls["d1"] == 2
+
+
+async def test_second_locate_after_backend_error_calls_the_backend_again() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.error["d1"] = ProblemError(ProblemCode.DECRYPT_FAILED, "bad key")
+    svc = make(fake)
+    for _ in range(2):
+        with pytest.raises(ProblemError):
+            await svc.locate("d1", 5)
+    assert fake.locate_calls["d1"] == 2
+
+
+async def test_second_locate_after_the_last_waiter_left_calls_the_backend_again() -> None:
+    fake = FakeGoogle([Device(id="d1", name="Keys")])
+    fake.delay_s["d1"] = 30
+    svc = make(fake)
+    waiter = asyncio.create_task(svc.locate("d1", 5))
+    await asyncio.sleep(0.02)
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+    fake.delay_s["d1"] = 0
+    await svc.locate("d1", 5)
+    assert fake.locate_calls["d1"] == 2

@@ -5,11 +5,10 @@ from findhub_contract import AuthHealth, AuthState, Health, HealthStatus, PushHe
 from findhub_gateway.services.watchdog import PushWatchdog
 
 
-def compose_health(auth: AuthState, watchdog: PushWatchdog | None, version: str) -> Health:
-    """Auth not ok or no watchdog -> down; otherwise the watchdog's push status."""
-    if auth is not AuthState.OK or watchdog is None:
-        restarts = watchdog.push_health().restarts if watchdog is not None else 0
-        push = PushHealth(connected=False, restarts=restarts)
+def compose_health(auth: AuthState, watchdog: PushWatchdog, version: str) -> Health:
+    """Auth not ok -> down; otherwise the watchdog's push status."""
+    if auth is not AuthState.OK:
+        push = PushHealth(connected=False, restarts=watchdog.push_health().restarts)
         status = HealthStatus.DOWN
     else:
         push = watchdog.push_health()

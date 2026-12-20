@@ -16,7 +16,7 @@ from findhub_contract import (
 from findhub_gateway.clock import utcnow
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.services.devices import DeviceCatalog
-from findhub_gateway.services.ports import Backend
+from findhub_gateway.services.ports import Backend, PushStatus
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,10 @@ def _timeout_error(timeout_s: int) -> ProblemError:
 
 
 class LocateService:
-    """Runs locates with one in-flight call per device and a global concurrency cap."""
+    """Runs locates with one in-flight call per device and a global concurrency cap.
+
+    A locate that ends in ``push_unavailable`` reports it to ``push`` (the watchdog).
+    """
 
     def __init__(
         self,
@@ -46,24 +49,21 @@ class LocateService:
         catalog: DeviceCatalog,
         *,
         max_concurrent: int,
-        push_ready: Callable[[], bool],
+        push: PushStatus,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self._backend = backend
         self._catalog = catalog
-        self._push_ready = push_ready
+        self._push = push
         self._now = now
         self._sem = asyncio.Semaphore(max_concurrent)
         self._inflight: dict[str, asyncio.Task[list[LocationReport]]] = {}
         self._waiters: dict[str, int] = {}
 
-    def in_flight(self) -> int:
-        return len(self._inflight)
-
     async def locate(self, device_id: str, timeout_s: int) -> LocateResult:
         requested_at = self._now()
         device = await self._catalog.get(device_id)
-        if not self._push_ready():
+        if not self._push.is_ready():
             raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "FCM listener is not connected")
 
         key = device.id
@@ -112,3 +112,7 @@ class LocateService:
                 return await self._backend.locate(device.id, device.name)
         except TimeoutError:
             raise _timeout_error(MAX_LOCATE_TIMEOUT_S) from None
+        except ProblemError as exc:
+            if exc.code is ProblemCode.PUSH_UNAVAILABLE:
+                self._push.report_failure()  # wakes the watchdog: check the channel now
+            raise

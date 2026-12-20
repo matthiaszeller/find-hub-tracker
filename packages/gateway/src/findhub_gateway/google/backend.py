@@ -1,8 +1,6 @@
 """``GoogleBackend``: the ``Backend`` implementation over the vendored Google code."""
 
-import asyncio
 import logging
-from collections.abc import Callable
 from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
@@ -21,12 +19,11 @@ _LOGGER = logging.getLogger(__name__)
 class GoogleBackend:
     """Real backend over the vendored Google code."""
 
-    def __init__(self, session: GoogleSession, *, devices_timeout_s: float):
+    def __init__(self, session: GoogleSession, channel: FcmPushChannel):
         self._session = session
-        self._devices_timeout_s = devices_timeout_s
+        self._channel = channel
         self._auth = AuthState.MISSING
-        self._channel: FcmPushChannel | None = None
-        self._on_push_failure: Callable[[], None] = _no_hook
+        self._push_started = False
 
     async def start(self) -> None:
         """Read the credential state once, then bring up session and push channel if it is ``ok``.
@@ -46,8 +43,9 @@ class GoogleBackend:
                 state.value,
             )
             return
-        # Kept even if its start fails, so the watchdog can restart it; its start opens the session.
-        self._channel = FcmPushChannel(self._session)
+        # Offered to the watchdog even if its start fails, so it can restart it; the channel's
+        # start opens the session.
+        self._push_started = True
         try:
             await self._channel.start()
         except Exception:
@@ -55,47 +53,47 @@ class GoogleBackend:
 
     async def stop(self) -> None:
         """Stop the push channel, then close the session."""
-        channel, self._channel = self._channel, None
-        if channel is not None:
-            await channel.stop()
+        if self._push_started:
+            self._push_started = False
+            await self._channel.stop()
         await self._session.close()
-
-    def set_push_failure_hook(self, hook: Callable[[], None]) -> None:
-        """Set the callback run when a locate sees a push problem (``app.wiring`` sets it)."""
-        self._on_push_failure = hook
 
     def auth_state(self) -> AuthState:
         """Credential state: read at ``start``, lowered when Google rejects the login."""
         return self._auth
 
-    def _mark_auth(self, state: AuthState) -> None:
-        self._auth = state
+    def _map(self, exc: BaseException) -> ProblemError:
+        """Map ``exc`` and lower the credential state if the mapping says Google rejected it."""
+        mapped = map_exception(exc)
+        if mapped.auth_lost is not None:
+            self._auth = mapped.auth_lost
+        return mapped.error
 
     def push_channel(self) -> PushChannel | None:
-        """The FCM channel while started and auth is ok, else ``None``."""
-        return self._channel if self.auth_state() is AuthState.OK else None
+        """The FCM channel once ``start`` has begun, while auth is ok; else ``None``."""
+        return self._channel if self._push_started and self._auth is AuthState.OK else None
 
     async def list_devices(self) -> list[Device]:
         """List devices from Google; every failure maps to a ``ProblemError``."""
         if not self._session.is_open:
             raise ProblemError(ProblemCode.INTERNAL_ERROR, "the Google session is not open")
         try:
-            async with asyncio.timeout(self._devices_timeout_s):
-                return await fetch_devices(self._session.http, self._session.cache)
+            return await fetch_devices(self._session.http, self._session.cache)
         except Exception as exc:
-            raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
+            raise self._map(exc) from exc
 
     async def locate(self, device_id: str, name: str) -> list[LocationReport]:
         """Call the fork once and map the result; the caller applies the deadline.
 
+        The fork's own wait for a push ends after its ``LOCATION_REQUEST_TIMEOUT_S``.
+
         An empty fork result means the request was accepted: with no push seen it is
         ``locate_timeout``; with a push seen the device answered and nothing is known.
         """
-        channel = self._channel
-        if channel is None:
+        if not self._push_started:
             raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started")
         try:
-            proxy = channel.proxy
+            proxy = self._channel.proxy
             proxy.begin(device_id)
             request = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")
             rows: list[dict[str, Any]] = await request.get_location_data_for_device(
@@ -106,14 +104,14 @@ class GoogleBackend:
                 namespace="",
             )
         except PushNotStartedError as exc:
-            self._on_push_failure()
             raise ProblemError(ProblemCode.PUSH_UNAVAILABLE, "push listener not started") from exc
         except Exception as exc:
-            raise map_exception(exc, self._mark_auth, self._on_push_failure) from exc
+            raise self._map(exc) from exc
         if not rows:
             if proxy.push_seen(device_id):
                 return []
-            raise ProblemError(ProblemCode.LOCATE_TIMEOUT, "accepted, no push within 30 s")
+            limit_s = fork_module("const").LOCATION_REQUEST_TIMEOUT_S
+            raise ProblemError(ProblemCode.LOCATE_TIMEOUT, f"accepted, no push within {limit_s} s")
         reports = (report_from_row(row) for row in rows)
         return [report for report in reports if report is not None]
 
@@ -132,7 +130,3 @@ async def fetch_devices(http: Any, cache: Any) -> list[Device]:
         if device is not None:
             devices.append(device)
     return devices
-
-
-def _no_hook() -> None:
-    """Default push-failure hook."""

@@ -10,7 +10,7 @@ from typing import Any
 import aiohttp
 from findhub_contract import AuthState
 
-from findhub_gateway.google.bootstrap import FORK_LOG_LEVEL, load_fork
+from findhub_gateway.google.bootstrap import load_fork
 
 _LOGGER = logging.getLogger(__name__)
 _CONNECTION_LIMIT = 16
@@ -60,7 +60,7 @@ class GoogleSession:
     cache: Any
     http: aiohttp.ClientSession
 
-    def __init__(self, secrets_path: Path, *, fork_log_level: str = FORK_LOG_LEVEL) -> None:
+    def __init__(self, secrets_path: Path, *, fork_log_level: str) -> None:
         self._secrets_path = secrets_path
         self._fork_log_level = fork_log_level
         self._opened = False

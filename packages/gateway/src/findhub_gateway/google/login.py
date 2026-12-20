@@ -21,6 +21,7 @@ from findhub_contract import Device, ProblemCode
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.google.backend import fetch_devices
 from findhub_gateway.google.bootstrap import fork_module, load_fork
+from findhub_gateway.google.fcm import RECEIVER_STOP_TIMEOUT_S
 from findhub_gateway.google.session import new_http_session
 
 # Network exchanges the fork runs for one account: AAS token.
@@ -31,8 +32,6 @@ CACHE_TIMEOUT_S: Final = 10.0
 # The fork's own wait for the push registration is 60 s plus a 2 s grace.
 PUSH_REGISTRATION_TIMEOUT_S: Final = 90.0
 DEVICE_LIST_TIMEOUT_S: Final = 60.0
-# Closing the receiver and the cache on the way out.
-STOP_TIMEOUT_S: Final = 10.0
 
 
 async def _bounded[T](
@@ -57,10 +56,10 @@ async def _stop(fcm: Any, cache: Any) -> None:
     """Stop the push receiver and close the cache; neither may hang or fail the login."""
     if fcm is not None:
         with contextlib.suppress(Exception):
-            async with asyncio.timeout(STOP_TIMEOUT_S):
+            async with asyncio.timeout(RECEIVER_STOP_TIMEOUT_S):
                 await fcm.async_stop()
     with contextlib.suppress(Exception):
-        async with asyncio.timeout(STOP_TIMEOUT_S):
+        async with asyncio.timeout(CACHE_TIMEOUT_S):
             await cache.close()
 
 

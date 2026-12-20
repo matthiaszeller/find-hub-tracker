@@ -7,13 +7,6 @@ from typing import Any
 
 from findhub_contract import Device, LocationReport, ReportSource, ReportStatus
 
-_STATUSES = {
-    ReportStatus.SEMANTIC,
-    ReportStatus.LAST_KNOWN,
-    ReportStatus.CROWDSOURCED,
-    ReportStatus.AGGREGATED,
-}
-
 
 def _text(value: object) -> str | None:
     if isinstance(value, str):
@@ -82,11 +75,7 @@ def report_from_row(row: Mapping[str, Any]) -> LocationReport | None:
     if observed_at is None:
         return None
     raw_status = row.get("status")
-    status = ReportStatus.UNKNOWN
-    if isinstance(raw_status, str):
-        candidate = ReportStatus(raw_status.strip().lower())
-        if candidate in _STATUSES:
-            status = candidate
+    status = ReportStatus(raw_status.strip().lower() if isinstance(raw_status, str) else "")
     accuracy = _number(row.get("accuracy"))
     return LocationReport(
         observed_at=observed_at,
