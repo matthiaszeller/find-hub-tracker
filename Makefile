@@ -1,4 +1,4 @@
-.PHONY: check lint fmt types test sync
+.PHONY: check lint fmt types test sync imports
 
 sync:
 	uv sync --all-packages
@@ -17,7 +17,15 @@ types:
 test:
 	uv run pytest
 
-check: lint types test
+# One import-linter config per package (packages/<pkg>/.importlinter), added by the
+# layout phases R06 (tracker) and R10 (gateway).
+imports:
+	@set -e; for cfg in packages/*/.importlinter; do \
+		[ -e "$$cfg" ] || continue; \
+		echo "lint-imports $$cfg"; uv run lint-imports --config "$$cfg"; \
+	done
+
+check: lint imports types test
 
 .PHONY: stats
 stats:
