@@ -5,7 +5,7 @@ from typing import Any
 
 from findhub_contract import AuthState, Device, LocationReport, ProblemCode
 
-from findhub_gateway.errors import ProblemError
+from findhub_gateway.errors import ProblemError, locate_timeout
 from findhub_gateway.google.bootstrap import fork_module
 from findhub_gateway.google.error_map import map_exception
 from findhub_gateway.google.fcm import FcmPushChannel, PushNotStartedError
@@ -111,21 +111,26 @@ class GoogleBackend:
             if proxy.push_seen(device_id):
                 return []
             limit_s = fork_module("const").LOCATION_REQUEST_TIMEOUT_S
-            raise ProblemError(ProblemCode.LOCATE_TIMEOUT, f"accepted, no push within {limit_s} s")
+            raise locate_timeout(limit_s, f"accepted, no push within {limit_s} s")
         reports = (report_from_row(row) for row in rows)
         return [report for report in reports if report is not None]
 
 
-async def fetch_devices(http: Any, cache: Any) -> list[Device]:
-    """List the account's devices: request, decode, map. Raises the fork's exceptions."""
+async def fetch_device_rows(http: Any, cache: Any) -> list[dict[str, Any]]:
+    """The account's raw device rows: request and decode. Raises the fork's exceptions."""
     nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
     decoder = fork_module("ProtoDecoders.decoder")
-    pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
     hex_payload = await nbe.async_request_device_list(session=http, cache=cache, namespace="")
     device_list = decoder.parse_device_list_protobuf(hex_payload)
     rows: list[dict[str, Any]] = decoder.get_devices_with_location(device_list)
+    return rows
+
+
+async def fetch_devices(http: Any, cache: Any) -> list[Device]:
+    """List the account's devices: request, decode, map. Raises the fork's exceptions."""
+    pb2 = fork_module("ProtoDecoders.DeviceUpdate_pb2")
     devices: list[Device] = []
-    for row in rows:
+    for row in await fetch_device_rows(http, cache):
         device = device_from_row(row, type_name(pb2, row.get("device_type")))
         if device is not None:
             devices.append(device)

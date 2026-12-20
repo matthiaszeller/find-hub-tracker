@@ -10,20 +10,20 @@ from findhub_contract import Device, GatewayClient, GatewayError, Health, Locate
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from findhub_tracker.adapters.heartbeat import Heartbeat
-from findhub_tracker.domain.events import DomainEvent
-from findhub_tracker.domain.health import (
+from findhub_tracker.adapters import Heartbeat
+from findhub_tracker.domain import (
     TRACKER_ERROR_CODE,
+    DomainEvent,
     HealthRules,
     LocatePolicy,
+    LocationFix,
+    TrackedDevice,
+    detect_movement,
     locate_policy,
+    notification_for,
 )
-from findhub_tracker.domain.models import LocationFix, TrackedDevice
-from findhub_tracker.domain.movement import movement
-from findhub_tracker.domain.notifications import notification_for
 from findhub_tracker.errors import NotificationFailed
-from findhub_tracker.persistence import queries
-from findhub_tracker.persistence.database import SessionFactory
+from findhub_tracker.persistence import SessionFactory, queries
 from findhub_tracker.services.clock import utcnow
 from findhub_tracker.services.cycle_report import CycleReport, CycleRun
 from findhub_tracker.services.ports import Notifier
@@ -188,7 +188,7 @@ class PollCycle:
         events = self.rules.on_locate_ok(device.id, device.name, at)
         with_coords = [f for f in saved.fixes if f.has_coordinates]
         if with_coords:
-            moved = movement(
+            moved = detect_movement(
                 saved.previous,
                 max(with_coords, key=lambda f: f.observed_at),
                 device_name=device.name,

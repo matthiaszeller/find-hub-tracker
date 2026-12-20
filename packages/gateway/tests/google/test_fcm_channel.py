@@ -89,7 +89,7 @@ async def test_restart_stops_then_starts(
 async def test_stop_swallows_receiver_errors(
     channel: FcmPushChannel, fake_receiver: FakeReceiver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def boom(timeout: float = 5.0) -> None:  # noqa: ASYNC109  # noqa: ASYNC109
+    async def boom(timeout: float = 5.0) -> None:  # noqa: ASYNC109
         raise OSError("boom")
 
     monkeypatch.setattr(fake_receiver, "async_stop", boom)

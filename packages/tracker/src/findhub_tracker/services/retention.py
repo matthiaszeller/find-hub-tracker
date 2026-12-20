@@ -6,8 +6,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from findhub_tracker.persistence import queries
-from findhub_tracker.persistence.database import SessionFactory
+from findhub_tracker.persistence import SessionFactory, queries
 
 _log = logging.getLogger(__name__)
 

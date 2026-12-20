@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from findhub_tracker.domain.models import LocationFix
-from findhub_tracker.domain.movement import movement
+from findhub_tracker.domain.movement import detect_movement
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -53,7 +53,7 @@ M = 0.001
 def test_movement_table(
     prev: LocationFix | None, cur: LocationFix, threshold: float, moved: bool
 ) -> None:
-    ev = movement(prev, cur, device_name="Phone", threshold_m=threshold, at=T0)
+    ev = detect_movement(prev, cur, device_name="Phone", threshold_m=threshold, at=T0)
     assert (ev is not None) is moved
     if ev is not None and prev is not None:
         assert ev.device_name == "Phone"

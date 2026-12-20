@@ -299,7 +299,12 @@ The last code changes, so that R15 draws the final code once.
 - Each subpackage's `__init__.py` exports its public names (rubric §1), unless that adds a
   pass-through layer the reviewer rejects.
 
-Behaviour changes allowed: only the login timeout path (the receiver setup is cancelled).
+Behaviour changes allowed: the `locate_timeout` title when the fork's own guard ends the wait
+(504 and `code` unchanged), from "No location reply in time" to "No location reply within 30 s",
+as G-07's triage accepted; the single builder needs it.
+R14 review: the login receiver concern from the R12 review was void. `asyncio.timeout` already
+cancels the fork's setup in place, and the fork starts the receiver's tasks only after its last
+await, so nothing is left half-built; only the comment changed.
 
 ### R15 — Architecture docs: diagrams, drift check, close out (workflow step G)
 

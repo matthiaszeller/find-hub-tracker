@@ -25,3 +25,10 @@ class ProblemError(Exception):
         self.code = code
         self.detail = detail
         self.title = title or _DEFAULT_TITLES[code]
+
+
+def locate_timeout(waited_s: float, detail: str) -> ProblemError:
+    """The ``locate_timeout`` problem for a locate that got no reply within ``waited_s``."""
+    return ProblemError(
+        ProblemCode.LOCATE_TIMEOUT, detail, title=f"No location reply within {waited_s:g} s"
+    )

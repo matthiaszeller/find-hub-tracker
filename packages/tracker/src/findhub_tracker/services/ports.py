@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from findhub_tracker.domain.notifications import Notification
+from findhub_tracker.domain import Notification
 
 
 class Notifier(Protocol):

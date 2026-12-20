@@ -148,6 +148,7 @@ async def test_locate_empty_without_push_is_timeout(
     assert err.value.code is ProblemCode.LOCATE_TIMEOUT
     limit_s = fork_module("const").LOCATION_REQUEST_TIMEOUT_S
     assert err.value.detail == f"accepted, no push within {limit_s} s"
+    assert err.value.title == f"No location reply within {limit_s:g} s"
 
 
 async def test_locate_empty_with_push_is_empty(

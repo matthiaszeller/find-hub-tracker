@@ -6,20 +6,16 @@ import signal
 import httpx
 from findhub_contract import GatewayClient
 
-from findhub_tracker.adapters.heartbeat import Heartbeat
-from findhub_tracker.adapters.log_notifier import LogNotifier
+from findhub_tracker.adapters import Heartbeat, LogNotifier
 from findhub_tracker.app.settings import TrackerSettings
-from findhub_tracker.domain.health import HealthRules
-from findhub_tracker.persistence.database import (
+from findhub_tracker.domain import HealthRules
+from findhub_tracker.persistence import (
     SessionFactory,
     create_engine,
     create_schema,
     create_session_factory,
 )
-from findhub_tracker.services.poll_cycle import PollCycle
-from findhub_tracker.services.ports import Notifier
-from findhub_tracker.services.retention import Retention
-from findhub_tracker.services.scheduler import Scheduler
+from findhub_tracker.services import Notifier, PollCycle, Retention, Scheduler
 
 
 def build_notifier(settings: TrackerSettings) -> Notifier:

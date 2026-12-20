@@ -2,7 +2,7 @@
 
 import logging
 
-from findhub_tracker.domain.notifications import Notification
+from findhub_tracker.domain import Notification
 
 _log = logging.getLogger(__name__)
 

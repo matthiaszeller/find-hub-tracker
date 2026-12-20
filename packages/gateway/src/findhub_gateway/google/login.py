@@ -98,7 +98,8 @@ async def finish_login(fork: ModuleType) -> list[Device]:
                 # Unbounded: may reopen the browser and wait for the person.
                 await fork._ensure_vault_keys(cache)
                 await _bounded("adm token", CACHE_TIMEOUT_S, fork._clear_stale_adm_token(cache))
-                # A receiver half-started when this times out is cancelled by asyncio.run.
+                # asyncio.timeout cancels the setup in place. Nothing is left half-built: its
+                # only await is ``async_initialize``, and the receiver's tasks start after it.
                 fcm = await _bounded(
                     "push receiver",
                     PUSH_RECEIVER_TIMEOUT_S,

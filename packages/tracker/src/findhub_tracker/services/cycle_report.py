@@ -6,8 +6,7 @@ from datetime import datetime
 
 from findhub_contract import Health
 
-from findhub_tracker.domain.events import DomainEvent
-from findhub_tracker.domain.health import is_healthy, is_locatable, skip_reason
+from findhub_tracker.domain import DomainEvent, is_healthy, is_locatable, skip_reason
 
 _log = logging.getLogger(__name__)
 

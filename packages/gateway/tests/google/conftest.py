@@ -41,7 +41,7 @@ class FakeReceiver:
         self.nudges.append(entry_id)
         return True
 
-    async def async_stop(self, timeout: float = 5.0) -> None:  # noqa: ASYNC109  # noqa: ASYNC109
+    async def async_stop(self, timeout: float = 5.0) -> None:  # noqa: ASYNC109
         self.stopped += 1
 
 

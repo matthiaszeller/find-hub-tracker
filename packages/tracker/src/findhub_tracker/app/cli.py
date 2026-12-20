@@ -12,7 +12,7 @@ from findhub_tracker.app import commands
 from findhub_tracker.app.settings import TrackerSettings
 from findhub_tracker.app.wiring import build_gateway_client, run_tracker
 from findhub_tracker.errors import TrackerError
-from findhub_tracker.persistence.database import SessionFactory, open_existing
+from findhub_tracker.persistence import SessionFactory, open_existing
 
 
 def _parse_time(text: str) -> datetime:

@@ -10,10 +10,9 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from findhub_tracker.domain import models as _models  # noqa: F401  (registers the tables)
+from findhub_tracker.domain import LocationFix
 from findhub_tracker.errors import DatabaseMissing, UnsupportedDatabaseUrl
 
 type SessionFactory = async_sessionmaker[AsyncSession]
@@ -67,7 +66,8 @@ async def create_schema(engine: AsyncEngine) -> None:
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
+        # Importing the models registered both tables on the shared metadata.
+        await conn.run_sync(LocationFix.metadata.create_all)
 
 
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:

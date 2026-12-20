@@ -35,10 +35,10 @@ import json
 import logging
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeIs
 
 SCRIPT_VERSION: Final = 1
 GATEWAY_DIR: Final = Path(__file__).resolve().parents[1]
@@ -113,12 +113,21 @@ def type_marker(value: object) -> str:
     return "<other>"
 
 
-def _is_number(value: object) -> bool:
+def _is_number(value: object) -> TypeIs[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _clamp(value: float) -> float:
     return max(-MAX_OFFSET_DEG, min(MAX_OFFSET_DEG, value))
+
+
+def _first_coordinate(rows: list[Mapping[str, Any]]) -> tuple[float, float] | None:
+    """Latitude and longitude of the first row that has both."""
+    for row in rows:
+        lat, lon = row.get("latitude"), row.get("longitude")
+        if _is_number(lat) and _is_number(lon):
+            return float(lat), float(lon)
+    return None
 
 
 class Anonymizer:
@@ -132,12 +141,7 @@ class Anonymizer:
         self._entries: dict[str, str] = {}
         stamps = [r["last_seen"] for r in rows if _is_number(r.get("last_seen"))]
         self._shift = (min(stamps) - BASE_TIME) if stamps else 0
-        self._first: tuple[float, float] | None = None
-        for row in rows:
-            lat, lon = row.get("latitude"), row.get("longitude")
-            if _is_number(lat) and _is_number(lon):
-                self._first = (float(lat), float(lon))  # type: ignore[arg-type]
-                break
+        self._first = _first_coordinate(rows)
 
     def device_id(self, real: str) -> str:
         """Stable placeholder for a real id."""
@@ -231,7 +235,7 @@ class Anonymizer:
 
 
 def anonymize_capture(
-    devices: list[Mapping[str, Any]],
+    devices: Sequence[Mapping[str, Any]],
     locations: Mapping[str, Mapping[str, Any]],
     push_health: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
@@ -331,18 +335,79 @@ def resolve_targets(rows: list[dict[str, Any]], wanted: list[str]) -> list[dict[
 
 
 async def _wait_healthy(channel: Any, seconds: float) -> bool:
-    try:
-        async with asyncio.timeout(seconds):
-            while not channel.snapshot().healthy:  # noqa: ASYNC110
-                await asyncio.sleep(1)
-    except TimeoutError:
-        return False
+    """Poll the push channel until it reports healthy; ``False`` if ``seconds`` pass first."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not channel.snapshot().healthy:
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(1)
     return True
+
+
+async def _locate_targets(
+    session: Any, channel: Any, targets: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Locate each target device; returns real id -> ``{"rows", "push_seen"}``."""
+    from findhub_gateway.google.bootstrap import fork_module
+
+    locate = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")
+    located: dict[str, dict[str, Any]] = {}
+    for row in targets:
+        device_id = str(row["id"])
+        channel.proxy.begin(device_id)
+        async with asyncio.timeout(LOCATE_TIMEOUT_S):
+            rows = await locate.get_location_data_for_device(
+                device_id,
+                str(row.get("name", "")),
+                session=session.http,
+                cache=session.cache,
+                namespace="",
+            )
+        located[device_id] = {
+            "rows": list(rows),
+            "push_seen": channel.proxy.push_seen(device_id),
+        }
+        out(f"located one device: {len(rows)} rows")
+    return located
+
+
+async def _close(session: Any, channel: Any) -> None:
+    """Stop the push channel (if started) and close the session; failures only warn."""
+    if channel is not None:
+        try:
+            async with asyncio.timeout(STOP_TIMEOUT_S):
+                await channel.stop()
+        except Exception:
+            _LOGGER.warning("stopping the push channel failed")
+    try:
+        async with asyncio.timeout(STOP_TIMEOUT_S):
+            await session.close()
+    except Exception:
+        _LOGGER.warning("closing the session failed")
+
+
+def _write_capture(
+    directory: Path,
+    tag: str,
+    raw_devices: list[dict[str, Any]],
+    raw_locations: dict[str, dict[str, Any]],
+    health: dict[str, Any],
+) -> None:
+    """Anonymize the capture, write the files and print where they went."""
+    anonymized = anonymize_capture(raw_devices, raw_locations, health)
+    files = build_files(anonymized, tag=tag, captured_on=datetime.now(UTC).date().isoformat())
+    paths = write_files(directory, files)
+    out("wrote anonymized files:")
+    for path in paths:
+        out(f"  {path}")
+    out("Review every file by eye before committing: nothing personal must remain.")
 
 
 async def capture(args: argparse.Namespace) -> int:
     """Run the live capture and write the anonymized files."""
-    from findhub_gateway.google.bootstrap import FORK_LOG_LEVEL, fork_module
+    from findhub_gateway.google.backend import fetch_device_rows
+    from findhub_gateway.google.bootstrap import FORK_LOG_LEVEL
     from findhub_gateway.google.fcm import FcmPushChannel
     from findhub_gateway.google.session import GoogleSession
 
@@ -350,19 +415,12 @@ async def capture(args: argparse.Namespace) -> int:
     session = GoogleSession(args.secrets, fork_log_level=FORK_LOG_LEVEL)
     channel: FcmPushChannel | None = None
     raw_devices: list[dict[str, Any]] = []
-    raw_locations: dict[str, dict[str, Any]] = {}
     health: dict[str, Any] = {}
     try:
         async with asyncio.timeout(OPEN_TIMEOUT_S):
             await session.open()
         async with asyncio.timeout(DEVICES_TIMEOUT_S):
-            nbe = fork_module("NovaApi.ListDevices.nbe_list_devices")
-            decoder = fork_module("ProtoDecoders.decoder")
-            payload = await nbe.async_request_device_list(
-                session=session.http, cache=session.cache, namespace=""
-            )
-            device_list = decoder.parse_device_list_protobuf(payload)
-            raw_devices = decoder.get_devices_with_location(device_list)
+            raw_devices = await fetch_device_rows(session.http, session.cache)
         out(f"{len(raw_devices)} device rows:")
         for index, row in enumerate(raw_devices):
             out(f"  [{index}] {row.get('name')!r}")
@@ -380,23 +438,7 @@ async def capture(args: argparse.Namespace) -> int:
         became_healthy = await _wait_healthy(channel, args.push_wait_s)
         out(f"push healthy: {became_healthy}")
 
-        locate = fork_module("NovaApi.ExecuteAction.LocateTracker.location_request")
-        for row in targets:
-            device_id = str(row["id"])
-            channel.proxy.begin(device_id)
-            async with asyncio.timeout(LOCATE_TIMEOUT_S):
-                rows = await locate.get_location_data_for_device(
-                    device_id,
-                    str(row.get("name", "")),
-                    session=session.http,
-                    cache=session.cache,
-                    namespace="",
-                )
-            raw_locations[device_id] = {
-                "rows": list(rows),
-                "push_seen": channel.proxy.push_seen(device_id),
-            }
-            out(f"located one device: {len(rows)} rows")
+        raw_locations = await _locate_targets(session, channel, targets)
         health["at_end"] = _json_safe(channel.proxy.get_health_snapshots())
         health["became_healthy"] = became_healthy
     except Exception as exc:
@@ -405,26 +447,11 @@ async def capture(args: argparse.Namespace) -> int:
         out(f"error: capture failed ({type(exc).__name__}); nothing written")
         return 1
     finally:
-        if channel is not None:
-            try:
-                async with asyncio.timeout(STOP_TIMEOUT_S):
-                    await channel.stop()
-            except Exception:
-                _LOGGER.warning("stopping the push channel failed")
-        try:
-            async with asyncio.timeout(STOP_TIMEOUT_S):
-                await session.close()
-        except Exception:
-            _LOGGER.warning("closing the session failed")
+        await _close(session, channel)
 
-    anonymized = anonymize_capture(raw_devices, raw_locations, health)
-    files = build_files(anonymized, tag=tag, captured_on=datetime.now(UTC).date().isoformat())
-    directory = args.out or FIXTURES_DIR / f"fork-{tag}"
-    paths = write_files(directory, files)
-    out("wrote anonymized files:")
-    for path in paths:
-        out(f"  {path}")
-    out("Review every file by eye before committing: nothing personal must remain.")
+    _write_capture(
+        args.out or FIXTURES_DIR / f"fork-{tag}", tag, raw_devices, raw_locations, health
+    )
     return 0
 
 

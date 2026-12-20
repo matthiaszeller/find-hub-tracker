@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,8 @@ class FakeCache:
 
 
 class Harness:
+    """A fake fork whose steps record into ``calls``; the ``*_error`` fields make steps fail."""
+
     def __init__(self, out: Path) -> None:
         self.out = out
         self.calls: list[str] = []
@@ -39,80 +42,25 @@ class Harness:
         self.clear_result: Any = "restore"
         self.vault_error: BaseException | None = None
         self.options: ContextVar[Any] = ContextVar("opts", default=None)
-        calls = self.calls
-
-        def run_options(**kw: Any) -> Any:
-            return SimpleNamespace(**kw)
-
-        def ensure_authenticated() -> bool:
-            calls.append("ensure_authenticated")
-            self.env_at_login = os.environ.get(ENV)
-            if self.login_error is not None:
-                raise self.login_error
-            self.out.write_text(json.dumps({"aas_token": "a", "shared_key": "k"}))
-            return True
-
-        def clear() -> Any:
-            calls.append("clear")
-            if self.clear_result == "restore":
-                return lambda: calls.append("restore")
-            return None
-
-        @contextlib.contextmanager
-        def deferred(cache: Any):  # type: ignore[no-untyped-def]
-            calls.append("deferred.enter")
-            yield
-            calls.append("deferred.exit")
-
-        async def aas(cache: Any) -> None:
-            calls.append("aas")
-
-        async def vault(cache: Any) -> bool:
-            calls.append("vault")
-            if self.vault_error is not None:
-                raise self.vault_error
-            return True
-
-        async def adm(cache: Any) -> None:
-            calls.append("adm")
-
-        async def setup(cache: Any) -> FakeFcm:
-            calls.append("setup_fcm")
-            return FakeFcm(calls)
-
-        async def push(cache: Any) -> None:
-            calls.append("await_push")
-
-        def register(entry: str) -> FakeCache:
-            calls.append(f"register({entry!r})")
-            return FakeCache(calls)
-
-        def logging_(*, debug_flag: bool, env: Any) -> None:
-            calls.append(f"logging({debug_flag})")
-
+        self.load_args: list[Any] = []
         self.fork = SimpleNamespace(
             _RUN_OPTIONS=self.options,
-            _RunOptions=run_options,
-            _ensure_authenticated=ensure_authenticated,
-            _clear_stale_tokens_for_reauth=clear,
-            _register_file_cache=register,
-            _ensure_aas_token=aas,
-            _deferred_writes=deferred,
-            _ensure_vault_keys=vault,
-            _clear_stale_adm_token=adm,
-            _setup_fcm_receiver=setup,
-            _await_push_credentials=push,
-            _configure_cli_logging=logging_,
+            _RunOptions=lambda **kw: SimpleNamespace(**kw),
+            _ensure_authenticated=self._ensure_authenticated,
+            _clear_stale_tokens_for_reauth=self._clear,
+            _register_file_cache=self._register,
+            _ensure_aas_token=self._step("aas"),
+            _deferred_writes=self._deferred,
+            _ensure_vault_keys=self._vault,
+            _clear_stale_adm_token=self._step("adm"),
+            _setup_fcm_receiver=self._setup,
+            _await_push_credentials=self._step("await_push"),
+            _configure_cli_logging=self._logging,
         )
-
-        async def request(**kw: Any) -> str:
-            calls.append("request_device_list")
-            return "00"
-
-        modules = {
+        self._modules = {
             "KeyBackup.shared_key_retrieval": SimpleNamespace(_ENV_CLI_PROCESS=ENV),
             "NovaApi.ListDevices.nbe_list_devices": SimpleNamespace(
-                async_request_device_list=request
+                async_request_device_list=self._request
             ),
             "ProtoDecoders.decoder": SimpleNamespace(
                 parse_device_list_protobuf=lambda h: h,
@@ -126,15 +74,61 @@ class Harness:
                 SpotDeviceType=SimpleNamespace(Name=lambda v: "DEVICE_TYPE_TAG")
             ),
         }
-        self.load_args: list[Any] = []
 
-        def load(path: Path) -> Any:
-            calls.append("load_fork")
-            self.load_args.append(path)
-            return self.fork
+    def load(self, path: Path) -> Any:
+        self.calls.append("load_fork")
+        self.load_args.append(path)
+        return self.fork
 
-        self.load = load
-        self.fork_module = lambda name: modules[name]
+    def fork_module(self, name: str) -> Any:
+        return self._modules[name]
+
+    def _ensure_authenticated(self) -> bool:
+        self.calls.append("ensure_authenticated")
+        self.env_at_login = os.environ.get(ENV)
+        if self.login_error is not None:
+            raise self.login_error
+        self.out.write_text(json.dumps({"aas_token": "a", "shared_key": "k"}))
+        return True
+
+    def _clear(self) -> Any:
+        self.calls.append("clear")
+        if self.clear_result == "restore":
+            return lambda: self.calls.append("restore")
+        return None
+
+    @contextlib.contextmanager
+    def _deferred(self, cache: Any) -> Iterator[None]:
+        self.calls.append("deferred.enter")
+        yield
+        self.calls.append("deferred.exit")
+
+    def _step(self, name: str) -> Callable[[Any], Awaitable[None]]:
+        async def step(cache: Any) -> None:
+            self.calls.append(name)
+
+        return step
+
+    async def _vault(self, cache: Any) -> bool:
+        self.calls.append("vault")
+        if self.vault_error is not None:
+            raise self.vault_error
+        return True
+
+    async def _setup(self, cache: Any) -> FakeFcm:
+        self.calls.append("setup_fcm")
+        return FakeFcm(self.calls)
+
+    def _register(self, entry: str) -> FakeCache:
+        self.calls.append(f"register({entry!r})")
+        return FakeCache(self.calls)
+
+    def _logging(self, *, debug_flag: bool, env: Any) -> None:
+        self.calls.append(f"logging({debug_flag})")
+
+    async def _request(self, **kw: Any) -> str:
+        self.calls.append("request_device_list")
+        return "00"
 
 
 @pytest.fixture

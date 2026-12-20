@@ -116,6 +116,21 @@ async def test_each_step_times_out_as_problem(
     assert fake_fork.calls[-1] == "cache.close"
 
 
+async def test_receiver_setup_timeout_cancels_the_setup(fake_fork: FakeFork) -> None:
+    async def setup(cache: Any) -> Any:
+        fake_fork.calls.append("setup_fcm")
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            fake_fork.calls.append("setup_fcm.cancelled")
+
+    fake_fork._setup_fcm_receiver = setup  # type: ignore[method-assign]
+    with pytest.raises(ProblemError) as info:
+        await login.finish_login(fake_fork)  # type: ignore[arg-type]
+    assert info.value.code is ProblemCode.PUSH_UNAVAILABLE
+    assert fake_fork.calls.index("setup_fcm.cancelled") < fake_fork.calls.index("cache.close")
+
+
 async def test_hanging_cleanup_does_not_hang(fake_fork: FakeFork) -> None:
     fake_fork.hang = "fcm.stop"
     assert await login.finish_login(fake_fork) == [DEVICE]  # type: ignore[arg-type]

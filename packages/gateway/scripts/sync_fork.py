@@ -210,6 +210,104 @@ def _walk(node: ast.AST) -> Iterator[ast.AST]:
         yield from _walk(child)
 
 
+class ImportChecker:
+    """Resolves the imports of copied files against the index; collects ``errors``."""
+
+    def __init__(self, idx: Index) -> None:
+        self._idx = idx
+        self.errors: list[str] = []
+
+    def check_file(self, rel: str, tree: ast.Module) -> None:
+        """Check every import of one parsed file."""
+        dotted = next(d for d, r in self._idx.modules.items() if r == rel)
+        pkg_parts = dotted.split(".") if rel.endswith("/__init__.py") else dotted.split(".")[:-1]
+        if dotted == "":
+            pkg_parts = []
+        for node in _walk(tree):
+            match node:
+                case ast.Import():
+                    for alias in node.names:
+                        self._check_absolute(rel, node.lineno, alias.name, None)
+                case ast.ImportFrom():
+                    self._check_import_from(rel, node, pkg_parts)
+                case ast.Call():
+                    self._check_import_module_call(rel, node)
+
+    def _check_import_from(self, rel: str, node: ast.ImportFrom, pkg_parts: list[str]) -> None:
+        names = [a.name for a in node.names]
+        if not node.level:
+            if node.module:
+                self._check_absolute(rel, node.lineno, node.module, names)
+            return
+        up = node.level - 1
+        if up > len(pkg_parts):
+            self.errors.append(f"{rel}:{node.lineno}: relative import beyond package")
+            return
+        base_parts = pkg_parts[: len(pkg_parts) - up]
+        if node.module:
+            base_parts = [*base_parts, *node.module.split(".")]
+        self._check_from(rel, node.lineno, ".".join(base_parts), names, "relative import")
+
+    def _check_target(self, rel: str, line: int, target: str, *, via: str) -> None:
+        """Record an error if an internal import target (relative to the package) is unknown."""
+        idx = self._idx
+        if target in idx.modules or target in idx.packages or target in ALLOWED_MISSING:
+            return
+        self.errors.append(f"{rel}:{line}: unresolved internal import {via} -> {target!r}")
+
+    def _check_from(self, rel: str, line: int, base: str, names: list[str], via: str) -> None:
+        """Record errors for a ``from`` import whose base or imported names do not resolve."""
+        idx = self._idx
+        if base not in idx.modules and base not in idx.packages:
+            if base not in ALLOWED_MISSING:
+                self.errors.append(f"{rel}:{line}: unresolved internal import {via} -> {base!r}")
+            return
+        # A name that is no module is an attribute of a copied module (e.g. a pb2 message):
+        # accepted, except directly from the virtual root package.
+        if base != "":
+            return
+        for n in names:
+            known = n in idx.modules or n in idx.packages or n in ALLOWED_MISSING
+            if n != "*" and not known:
+                self.errors.append(f"{rel}:{line}: unresolved internal import {via} -> {n!r}")
+
+    def _check_absolute(self, rel: str, line: int, name: str, names: list[str] | None) -> None:
+        """Check one absolute import: internal ones resolve, external ones are allowed.
+
+        ``names`` are the names of a ``from`` import, or None for a plain ``import``.
+        """
+        top = name.split(".")[0]
+        if top == "custom_components":
+            if name == PKG or name.startswith(PKG + "."):
+                base = name.removeprefix(PKG).lstrip(".")
+                if names is None:
+                    self._check_target(rel, line, base, via="import")
+                else:
+                    self._check_from(rel, line, base, names, "from-import")
+            else:
+                self.errors.append(
+                    f"{rel}:{line}: import of foreign custom_components module {name!r}"
+                )
+            return
+        if top not in sys.stdlib_module_names and top not in ALLOWED_EXTERNAL:
+            self.errors.append(f"{rel}:{line}: external import {name!r} not in ALLOWED_EXTERNAL")
+
+    def _check_import_module_call(self, rel: str, node: ast.Call) -> None:
+        """Check a literal ``import_module("custom_components.googlefindmy...")`` call."""
+        fn = node.func
+        fname = (
+            fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+        )
+        if fname != "import_module" or not node.args:
+            return
+        arg = node.args[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            s = arg.value
+            if s == PKG or s.startswith(PKG + "."):
+                target = s.removeprefix(PKG).lstrip(".")
+                self._check_target(rel, node.lineno, target, via="import_module")
+
+
 def check_files(root: Path, rels: list[str]) -> list[str]:
     """Check that the copied files compile and their import closure is complete.
 
@@ -221,8 +319,7 @@ def check_files(root: Path, rels: list[str]) -> list[str]:
         Error strings of the form ``file:line: message``; an empty list means the closure is
         proven.
     """
-    errors: list[str] = []
-    idx = Index.build(rels)
+    checker = ImportChecker(Index.build(rels))
     trees: dict[str, ast.Module] = {}
     for rel in rels:
         try:
@@ -233,124 +330,10 @@ def check_files(root: Path, rels: list[str]) -> list[str]:
             trees[rel] = ast.parse(source, rel)
         except (SyntaxError, ValueError) as exc:
             line = getattr(exc, "lineno", None) or 0
-            errors.append(f"{rel}:{line}: does not compile: {exc}")
-
-    def check_target(rel: str, line: int, target: str, *, via: str) -> None:
-        """Record an error if an internal import target does not resolve.
-
-        Args:
-            rel: Relative path of the file that contains the import.
-            line: Line number of the import.
-            target: Dotted target relative to the package, e.g. ``Auth.token_cache`` or ``api``.
-            via: How the import was written, used in the error message.
-        """
-        if target in idx.modules or target in idx.packages or target in ALLOWED_MISSING:
-            return
-        errors.append(f"{rel}:{line}: unresolved internal import {via} -> {target!r}")
-
-    def check_from(rel: str, line: int, base: str, names: list[str], via: str) -> None:
-        """Record errors for a ``from`` import whose base or imported names do not resolve.
-
-        Args:
-            rel: Relative path of the file that contains the import.
-            line: Line number of the import.
-            base: Dotted base module relative to the package.
-            names: Names imported from ``base``; ``*`` is ignored.
-            via: How the import was written, used in the error message.
-        """
-        if base not in idx.modules and base not in idx.packages:
-            if base in ALLOWED_MISSING:
-                return
-            errors.append(f"{rel}:{line}: unresolved internal import {via} -> {base!r}")
-            return
-        for n in names:
-            if n == "*":
-                continue
-            sub = f"{base}.{n}" if base else n
-            if sub in idx.modules or sub in idx.packages or sub in ALLOWED_MISSING:
-                continue
-            if base == "":
-                errors.append(f"{rel}:{line}: unresolved internal import {via} -> {sub!r}")
-                continue
-            # Otherwise `n` is an attribute of a copied module (e.g. a pb2 message): accepted.
-
+            checker.errors.append(f"{rel}:{line}: does not compile: {exc}")
     for rel, tree in trees.items():
-        dotted = next(d for d, r in idx.modules.items() if r == rel)
-        pkg_parts = dotted.split(".") if rel.endswith("/__init__.py") else dotted.split(".")[:-1]
-        if dotted == "":
-            pkg_parts = []
-        for node in _walk(tree):
-            match node:
-                case ast.Import():
-                    for a in node.names:
-                        _check_absolute(
-                            rel, node.lineno, a.name, None, check_target, check_from, errors
-                        )
-                case ast.ImportFrom():
-                    names = [a.name for a in node.names]
-                    if node.level:
-                        up = node.level - 1
-                        if up > len(pkg_parts):
-                            errors.append(f"{rel}:{node.lineno}: relative import beyond package")
-                            continue
-                        base_parts = pkg_parts[: len(pkg_parts) - up]
-                        if node.module:
-                            base_parts = [*base_parts, *node.module.split(".")]
-                        check_from(rel, node.lineno, ".".join(base_parts), names, "relative import")
-                    elif node.module:
-                        _check_absolute(
-                            rel, node.lineno, node.module, names, check_target, check_from, errors
-                        )
-                case ast.Call():
-                    _check_import_module_call(rel, node, check_target, check_from)
-    return errors
-
-
-def _check_absolute(rel, line, name, names, check_target, check_from, errors) -> None:  # type: ignore[no-untyped-def]
-    """Check one absolute import: internal ones resolve, external ones are allowed.
-
-    Args:
-        rel: Relative path of the file that contains the import.
-        line: Line number of the import.
-        name: Dotted module name of the import.
-        names: Names of a ``from`` import, or None for a plain ``import``.
-        check_target: Callback that checks a plain internal import target.
-        check_from: Callback that checks a ``from`` import of an internal module.
-        errors: List that collects error strings.
-    """
-    top = name.split(".")[0]
-    if top == "custom_components":
-        if name == PKG or name.startswith(PKG + "."):
-            base = name.removeprefix(PKG).lstrip(".")
-            if names is None:
-                check_target(rel, line, base, via="import")
-            else:
-                check_from(rel, line, base, names, "from-import")
-        else:
-            errors.append(f"{rel}:{line}: import of foreign custom_components module {name!r}")
-        return
-    if top not in sys.stdlib_module_names and top not in ALLOWED_EXTERNAL:
-        errors.append(f"{rel}:{line}: external import {name!r} not in ALLOWED_EXTERNAL")
-
-
-def _check_import_module_call(rel, node, check_target, check_from) -> None:  # type: ignore[no-untyped-def]
-    """Check a literal ``import_module("custom_components.googlefindmy...")`` call.
-
-    Args:
-        rel: Relative path of the file that contains the call.
-        node: The ``ast.Call`` node to inspect; other calls are ignored.
-        check_target: Callback that checks the internal target of the call.
-        check_from: Unused here; accepted to match the other check callbacks.
-    """
-    fn = node.func
-    fname = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
-    if fname != "import_module" or not node.args:
-        return
-    arg = node.args[0]
-    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-        s = arg.value
-        if s == PKG or s.startswith(PKG + "."):
-            check_target(rel, node.lineno, s.removeprefix(PKG).lstrip("."), via="import_module")
+        checker.check_file(rel, tree)
+    return checker.errors
 
 
 # ------------------------------------------------------------------ hashes / UPSTREAM.md

@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import col, delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from findhub_tracker.domain.models import LocationFix, TrackedDevice
+from findhub_tracker.domain import LocationFix, TrackedDevice
 
 
 async def upsert_devices(session: AsyncSession, devices: Sequence[TrackedDevice]) -> None:
@@ -86,7 +86,6 @@ async def count_fixes(session: AsyncSession) -> dict[str, int]:
 
 async def prune_fixes(session: AsyncSession, older_than: datetime) -> int:
     """Delete fixes observed before ``older_than``; returns the number deleted."""
-    stmt = delete(LocationFix).where(LocationFix.observed_at < older_than)  # type: ignore[arg-type]
-    # (ignore: SQLModel's typing of ``col`` comparisons does not fit ``Delete.where``)
+    stmt = delete(LocationFix).where(col(LocationFix.observed_at) < older_than)
     result = await session.exec(stmt)
     return max(result.rowcount, 0)

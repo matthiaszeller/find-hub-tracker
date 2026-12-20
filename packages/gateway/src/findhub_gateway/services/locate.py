@@ -14,7 +14,7 @@ from findhub_contract import (
 )
 
 from findhub_gateway.clock import utcnow
-from findhub_gateway.errors import ProblemError
+from findhub_gateway.errors import ProblemError, locate_timeout
 from findhub_gateway.services.devices import DeviceCatalog
 from findhub_gateway.services.ports import Backend, PushStatus
 
@@ -30,11 +30,7 @@ def _normalise(reports: list[LocationReport]) -> list[LocationReport]:
 
 
 def _timeout_error(timeout_s: int) -> ProblemError:
-    return ProblemError(
-        ProblemCode.LOCATE_TIMEOUT,
-        "Google accepted the request but no push arrived.",
-        title=f"No location reply within {timeout_s} s",
-    )
+    return locate_timeout(timeout_s, "Google accepted the request but no push arrived.")
 
 
 class LocateService:

@@ -7,7 +7,7 @@ from findhub_tracker.domain.geo import haversine_m
 from findhub_tracker.domain.models import LocationFix
 
 
-def movement(
+def detect_movement(
     prev: LocationFix | None,
     cur: LocationFix,
     *,

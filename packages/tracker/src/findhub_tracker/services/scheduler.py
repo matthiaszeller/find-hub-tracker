@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from findhub_contract import GatewayClient, GatewayError
 
-from findhub_tracker.adapters.heartbeat import Heartbeat
-from findhub_tracker.domain.health import is_locatable, skip_reason
+from findhub_tracker.adapters import Heartbeat
+from findhub_tracker.domain import is_locatable, skip_reason
 from findhub_tracker.services.poll_cycle import PollCycle
 
 _log = logging.getLogger(__name__)

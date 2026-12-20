@@ -13,10 +13,9 @@ from typing import Any
 
 from findhub_contract import GatewayClient, GatewayError
 
-from findhub_tracker.domain.models import LocationFix, TrackedDevice
-from findhub_tracker.persistence import queries
-from findhub_tracker.persistence.database import SessionFactory
-from findhub_tracker.services.clock import utcnow
+from findhub_tracker.domain import LocationFix, TrackedDevice
+from findhub_tracker.persistence import SessionFactory, queries
+from findhub_tracker.services import utcnow
 
 _HEALTH_TIMEOUT_S = 5.0
 _EXIT_USAGE = 2
