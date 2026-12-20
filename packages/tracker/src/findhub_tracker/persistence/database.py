@@ -1,113 +1,94 @@
-"""SQLAlchemy Core schema and engine setup for the tracker database."""
+"""Async SQLite engine, schema creation and session factory."""
 
 import sqlite3
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
-from sqlalchemy import (
-    Column,
-    Dialect,
-    Engine,
-    Float,
-    ForeignKey,
-    Index,
-    Integer,
-    MetaData,
-    String,
-    Table,
-    UniqueConstraint,
-    create_engine,
-    event,
-)
-from sqlalchemy.engine import make_url
+from sqlalchemy import event
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.types import DateTime, TypeDecorator
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from findhub_tracker.domain import models as _models  # noqa: F401  (registers the tables)
+from findhub_tracker.errors import DatabaseMissing, UnsupportedDatabaseUrl
+
+type SessionFactory = async_sessionmaker[AsyncSession]
 
 
-class UtcDateTime(TypeDecorator[datetime]):
-    """Stores naive UTC, returns aware UTC, and rejects naive input."""
+def async_sqlite_url(url: str) -> URL:
+    """Turn a ``sqlite://`` URL into the ``sqlite+aiosqlite://`` one the engine needs.
 
-    impl = DateTime
-    cache_ok = True
-
-    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
-        if value is None:
-            return None
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("naive datetime not allowed; pass an aware datetime")
-        return value.astimezone(UTC).replace(tzinfo=None)
-
-    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
-        if value is None:
-            return None
-        return value.replace(tzinfo=UTC)
-
-
-metadata = MetaData()
-
-devices_table = Table(
-    "devices",
-    metadata,
-    Column("id", String, primary_key=True),
-    Column("name", String, nullable=False),
-    Column("type", String, nullable=False),
-    Column("manufacturer", String, nullable=True),
-    Column("model", String, nullable=True),
-    Column("first_seen_at", UtcDateTime, nullable=False),
-    Column("last_listed_at", UtcDateTime, nullable=False),
-)
-
-fixes_table = Table(
-    "fixes",
-    metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("device_id", String, ForeignKey("devices.id"), nullable=False),
-    Column("observed_at", UtcDateTime, nullable=False),
-    Column("received_at", UtcDateTime, nullable=False),
-    Column("latitude", Float, nullable=True),
-    Column("longitude", Float, nullable=True),
-    Column("altitude_m", Float, nullable=True),
-    Column("accuracy_m", Float, nullable=True),
-    Column("source", String, nullable=False),
-    Column("status", String, nullable=False),
-    Column("semantic_label", String, nullable=True),
-    Column("battery_pct", Integer, nullable=True),
-    UniqueConstraint("device_id", "observed_at", "source", name="uq_fix_device_observed_source"),
-    Index("ix_fix_device_observed", "device_id", "observed_at"),
-    Index("ix_fix_observed", "observed_at"),
-)
-
-
-def make_engine(url: str) -> Engine:
-    """Create an engine for ``url`` and ensure the schema exists.
-
-    For SQLite: allows cross-thread use, enables WAL and foreign keys, and creates the parent
-    directory of file databases. In-memory databases share one connection (``StaticPool``).
-
-    Args:
-        url: A SQLAlchemy database URL.
-
-    Returns:
-        A ready engine with all tables created.
+    Raises:
+        UnsupportedDatabaseUrl: The URL names any other database.
     """
-    parsed = make_url(url)
-    kwargs: dict[str, Any] = {}
-    if parsed.get_backend_name() == "sqlite":
-        kwargs["connect_args"] = {"check_same_thread": False}
-        if parsed.database in (None, "", ":memory:"):
-            kwargs["poolclass"] = StaticPool
-        else:
-            Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url, **kwargs)
-    if parsed.get_backend_name() == "sqlite":
+    try:
+        parsed = make_url(url)
+    except ArgumentError as exc:
+        raise UnsupportedDatabaseUrl(f"DATABASE_URL is not a valid URL: {exc}") from exc
+    if parsed.drivername not in ("sqlite", "sqlite+aiosqlite"):
+        raise UnsupportedDatabaseUrl(
+            f"DATABASE_URL must be a sqlite:// URL, not {parsed.drivername}://"
+        )
+    return parsed.set(drivername="sqlite+aiosqlite")
 
-        @event.listens_for(engine, "connect")
-        def _pragmas(dbapi_conn: sqlite3.Connection, _record: object) -> None:
-            cur = dbapi_conn.cursor()
-            cur.execute("PRAGMA journal_mode=WAL")
-            cur.execute("PRAGMA foreign_keys=ON")
-            cur.close()
 
-    metadata.create_all(engine)
+def _file_path(url: URL) -> Path | None:
+    """The database file of ``url``, or ``None`` for an in-memory database."""
+    return None if url.database in (None, "", ":memory:") else Path(url.database or "")
+
+
+def create_engine(url: str) -> AsyncEngine:
+    """Create an engine for a SQLite ``url``; every connection gets WAL and foreign keys.
+
+    Nothing touches the disk until the first connection. Call ``dispose`` when done.
+    """
+    parsed = async_sqlite_url(url)
+    # One shared connection keeps an in-memory database alive across sessions.
+    pool = {"poolclass": StaticPool} if _file_path(parsed) is None else {}
+    engine = create_async_engine(parsed, **pool)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _pragmas(dbapi_conn: sqlite3.Connection, _record: object) -> None:
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     return engine
+
+
+async def create_schema(engine: AsyncEngine) -> None:
+    """Create the data directory of a file database and any missing tables."""
+    path = _file_path(engine.url)
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+
+
+def create_session_factory(engine: AsyncEngine) -> SessionFactory:
+    """A factory of sessions; objects stay readable after their transaction ended."""
+    return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+@asynccontextmanager
+async def open_existing(url: str) -> AsyncIterator[SessionFactory]:
+    """Open a database that must already exist, and dispose the engine on exit.
+
+    Raises:
+        DatabaseMissing: The database file does not exist (``run`` creates it).
+    """
+    engine = create_engine(url)
+    try:
+        path = _file_path(engine.url)
+        if path is None:
+            raise DatabaseMissing("an in-memory database cannot be read by a separate command")
+        if not path.exists():
+            raise DatabaseMissing(f"no database at {path}; start `findhub-tracker run` first")
+        yield create_session_factory(engine)
+    finally:
+        await engine.dispose()

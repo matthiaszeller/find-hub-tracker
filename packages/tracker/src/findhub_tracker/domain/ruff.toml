@@ -1,0 +1,9 @@
+extend = "../../../ruff.toml"
+
+# A nested banned-api table replaces the parent's, so the gateway ban is repeated.
+[lint.flake8-tidy-imports.banned-api]
+"findhub_gateway".msg = "The tracker talks to the gateway only over HTTP via findhub_contract (GPL boundary)."
+"findhub_contract.client".msg = "The domain does no I/O: it never reaches the gateway client."
+"findhub_contract.GatewayClient".msg = "The domain does no I/O: it never reaches the gateway client."
+"sqlmodel.ext.asyncio".msg = "The domain declares tables but never runs queries: no async session."
+"sqlalchemy.ext.asyncio".msg = "The domain declares tables but never runs queries: no async engine or session."

@@ -122,7 +122,7 @@ Tracker:
 |---|---|---|
 | `GATEWAY_URL` | `http://gateway:8080/v1` | Gateway base URL including `/v1` |
 | `GATEWAY_TOKEN` | unset | Bearer token for the gateway |
-| `DATABASE_URL` | `sqlite:///data/tracker/tracker.db` | SQLAlchemy URL; only SQLite is tested and shipped |
+| `DATABASE_URL` | `sqlite:///data/tracker/tracker.db` | only `sqlite://` URLs are accepted (rewritten to the async driver); other schemes fail at startup |
 | `POLL_INTERVAL_S` | `300` | Seconds between polling cycles |
 | `RETRY_INTERVAL_S` | `30` | After a skipped cycle (gateway not ready), seconds between `/health` probes; a ready gateway triggers a cycle at once. Must be > 0; no probing if >= `POLL_INTERVAL_S` |
 | `LOCATE_TIMEOUT_S` | `65` | Gateway-side timeout per locate, 5 to 120; the tracker refuses to start otherwise |

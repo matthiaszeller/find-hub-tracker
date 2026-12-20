@@ -14,8 +14,9 @@ from findhub_contract import GatewayClient, GatewayError
 
 from findhub_tracker.app.settings import TrackerSettings
 from findhub_tracker.app.wiring import gateway_token
-from findhub_tracker.domain.models import DeviceInfo, LocationFix
-from findhub_tracker.persistence.store import Store
+from findhub_tracker.domain.models import LocationFix, TrackedDevice
+from findhub_tracker.persistence import queries
+from findhub_tracker.persistence.database import SessionFactory
 from findhub_tracker.services.clock import utcnow
 
 _HEALTH_TIMEOUT_S = 5.0
@@ -77,17 +78,19 @@ async def _gateway_line(settings: TrackerSettings) -> str:
     return f"gateway: {health.status.value} (auth {health.auth.state.value})"
 
 
-def status(settings: TrackerSettings, store: Store, *, no_gateway: bool) -> int:
+async def status(settings: TrackerSettings, sessions: SessionFactory, *, no_gateway: bool) -> int:
     """Print gateway health and the last fix per device."""
     if not no_gateway:
-        _out(asyncio.run(_gateway_line(settings)))
+        _out(await _gateway_line(settings))
     now = utcnow()
-    counts = store.fix_counts()
-    devices = store.devices()
+    async with sessions() as session:
+        counts = await queries.count_fixes(session)
+        devices = await queries.list_devices(session)
+        last_fixes = {d.id: await queries.find_last_fix(session, d.id) for d in devices}
     if not devices:
         _out("no devices recorded yet")
     for d in devices:
-        fix = store.last_fix(d.id)
+        fix = last_fixes[d.id]
         count = counts.get(d.id, 0)
         if fix is None:
             _out(f"{d.name}  {d.id}  no fixes  fixes={count}")
@@ -103,7 +106,7 @@ def status(settings: TrackerSettings, store: Store, *, no_gateway: bool) -> int:
     return 0
 
 
-def _resolve(devices: Sequence[DeviceInfo], query: str) -> DeviceInfo | None:
+def _resolve(devices: Sequence[TrackedDevice], query: str) -> TrackedDevice | None:
     """Find a device by exact id, else by unique case-insensitive name; report failures."""
     for d in devices:
         if d.id == query:
@@ -136,15 +139,26 @@ def _row(fix: LocationFix, names: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def history(store: Store, args: argparse.Namespace) -> int:
+def _write_output(text: str, out: str) -> None:
+    """Write ``text`` to stdout (``-``) or to the file ``out``."""
+    if out == "-":
+        sys.stdout.write(text)
+    else:
+        with open(out, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+
+
+async def history(sessions: SessionFactory, args: argparse.Namespace) -> int:
     """Print recent fixes of one device."""
-    device = _resolve(store.devices(), args.device)
-    if device is None:
-        return _EXIT_USAGE
-    since = args.since
-    if args.days is not None:
-        since = utcnow() - timedelta(days=args.days)
-    for fix in store.history(device.id, since=since, limit=args.limit):
+    async with sessions() as session:
+        device = _resolve(await queries.list_devices(session), args.device)
+        if device is None:
+            return _EXIT_USAGE
+        since = args.since
+        if args.days is not None:
+            since = utcnow() - timedelta(days=args.days)
+        fixes = await queries.list_fixes(session, device.id, since=since, limit=args.limit)
+    for fix in fixes:
         where = (
             f"{fix.latitude:.5f},{fix.longitude:.5f}" if fix.has_coordinates else "no coordinates"
         )
@@ -153,17 +167,19 @@ def history(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
-def export(store: Store, args: argparse.Namespace) -> int:
+async def export(sessions: SessionFactory, args: argparse.Namespace) -> int:
     """Write fixes as CSV or JSON to stdout or a file."""
-    devices = store.devices()
-    device_id: str | None = None
-    if args.device is not None:
-        device = _resolve(devices, args.device)
-        if device is None:
-            return _EXIT_USAGE
-        device_id = device.id
+    async with sessions() as session:
+        devices = await queries.list_devices(session)
+        device_id: str | None = None
+        if args.device is not None:
+            device = _resolve(devices, args.device)
+            if device is None:
+                return _EXIT_USAGE
+            device_id = device.id
+        fixes = await queries.list_fixes(session, device_id, since=args.since, until=args.until)
     names = {d.id: d.name for d in devices}
-    rows = [_row(f, names) for f in store.history(device_id, since=args.since, until=args.until)]
+    rows = [_row(f, names) for f in fixes]
     buffer = io.StringIO()
     if args.format == "csv":
         writer = csv.DictWriter(buffer, fieldnames=EXPORT_COLUMNS, lineterminator="\n")
@@ -171,9 +187,5 @@ def export(store: Store, args: argparse.Namespace) -> int:
         writer.writerows(rows)
     else:
         buffer.write(json.dumps(rows, indent=2) + "\n")
-    if args.out == "-":
-        sys.stdout.write(buffer.getvalue())
-    else:
-        with open(args.out, "w", encoding="utf-8", newline="") as fh:
-            fh.write(buffer.getvalue())
+    _write_output(buffer.getvalue(), args.out)
     return 0

@@ -15,8 +15,8 @@ ignored_imports =
     findhub_tracker.services.service -> findhub_tracker.app.settings
 
 [importlinter:contract:domain-pure]
-# import-linter cannot forbid submodules of external packages, so findhub_contract.client and
-# sqlalchemy.ext.asyncio (in the plan's contract) are not expressible; both are covered by review.
+# import-linter cannot forbid submodules of external packages, so findhub_contract.client,
+# findhub_contract.GatewayClient and sqlalchemy.ext.asyncio are banned in domain/ruff.toml (TID251).
 name = The domain has no I/O libraries
 type = forbidden
 source_modules = findhub_tracker.domain

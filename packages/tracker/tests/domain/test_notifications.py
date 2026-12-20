@@ -16,7 +16,16 @@ AT = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
 def _fix(lat: float, lon: float) -> LocationFix:
-    return LocationFix("d1", AT, AT, lat, lon, None, 10, "crowdsourced", "semantic", None, None)
+    return LocationFix(
+        device_id="d1",
+        observed_at=AT,
+        received_at=AT,
+        latitude=lat,
+        longitude=lon,
+        accuracy_m=10,
+        source="crowdsourced",
+        status="semantic",
+    )
 
 
 def test_moved() -> None:

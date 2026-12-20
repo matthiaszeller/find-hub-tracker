@@ -5,17 +5,24 @@ on how the tables are declared. Only ``_build_database`` knows how the code crea
 To accept an intended schema change, regenerate with ``UPDATE_SCHEMA_SNAPSHOT=1``.
 """
 
+import asyncio
 import os
 import sqlite3
 from pathlib import Path
 
-from findhub_tracker.persistence.database import make_engine
+from findhub_tracker.persistence.database import create_engine, create_schema
 
 SNAPSHOT = Path(__file__).parent / "data" / "schema.txt"
 
 
+async def _create_database(path: Path) -> None:
+    engine = create_engine(f"sqlite:///{path}")
+    await create_schema(engine)
+    await engine.dispose()
+
+
 def _build_database(path: Path) -> None:
-    make_engine(f"sqlite:///{path}").dispose()
+    asyncio.run(_create_database(path))
 
 
 def _dump(path: Path) -> str:

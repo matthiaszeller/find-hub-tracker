@@ -17,8 +17,13 @@ import pytest
 from findhub_tracker.app import cli, commands, wiring
 from findhub_tracker.app.cli import main
 from findhub_tracker.app.settings import TrackerSettings
-from findhub_tracker.domain.models import DeviceInfo, LocationFix
-from findhub_tracker.persistence.store import Store
+from findhub_tracker.domain.models import LocationFix, TrackedDevice
+from findhub_tracker.persistence import queries
+from findhub_tracker.persistence.database import (
+    create_engine,
+    create_schema,
+    create_session_factory,
+)
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -30,11 +35,9 @@ def _fix(device_id: str, at: datetime, lat: float | None = 52.5) -> LocationFix:
         received_at=at + timedelta(seconds=5),
         latitude=lat,
         longitude=13.4 if lat is not None else None,
-        altitude_m=None,
         accuracy_m=12.0,
         source="own",
         status="last_known",
-        semantic_label=None,
         battery_pct=80,
     )
 
@@ -63,23 +66,34 @@ def _serve_http(
     monkeypatch.setattr(httpx, "AsyncClient", build)
 
 
+def _device(device_id: str, name: str) -> TrackedDevice:
+    return TrackedDevice(id=device_id, name=name, type="tag", first_seen_at=T0, last_listed_at=T0)
+
+
+async def _seed(url: str) -> None:
+    engine = create_engine(url)
+    await create_schema(engine)
+    async with create_session_factory(engine)() as session, session.begin():
+        await queries.upsert_devices(
+            session, [_device("d1", "Keys"), _device("d2", "Bag"), _device("d3", "bag")]
+        )
+        await queries.save_fixes(
+            session,
+            [_fix("d1", T0), _fix("d1", T0 + timedelta(hours=1)), _fix("d2", T0, None)],
+        )
+    await engine.dispose()
+
+
 @pytest.fixture
-def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Store:
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)  # no stray .env
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 't.db'}")
-    store = Store.from_url(f"sqlite:///{tmp_path / 't.db'}")
-    store.upsert_devices(
-        [
-            DeviceInfo("d1", "Keys", "tag", None, None, T0),
-            DeviceInfo("d2", "Bag", "tag", None, None, T0),
-            DeviceInfo("d3", "bag", "tag", None, None, T0),
-        ]
-    )
-    store.save_fixes([_fix("d1", T0), _fix("d1", T0 + timedelta(hours=1)), _fix("d2", T0, None)])
-    return store
+    path = tmp_path / "t.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{path}")
+    asyncio.run(_seed(f"sqlite:///{path}"))
+    return path
 
 
-def test_status_no_gateway(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_no_gateway(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["status", "--no-gateway"]) == 0
     out = capsys.readouterr().out
     assert "gateway:" not in out
@@ -90,7 +104,7 @@ def test_status_no_gateway(db: Store, capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_status_gateway_unreachable(
-    db: Store, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
@@ -101,7 +115,7 @@ def test_status_gateway_unreachable(
 
 
 def test_status_gateway_ok(
-    db: Store, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    db: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _serve_http(monkeypatch, gateway=lambda r: httpx.Response(200, json=HEALTH_BODY))
     assert main(["status"]) == 0
@@ -146,31 +160,31 @@ async def test_bearer_token_reaches_the_gateway_but_never_the_heartbeat(
     assert "authorization" not in heartbeat_requests[0].headers
 
 
-def test_history_by_name(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_history_by_name(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["history", "keys", "--limit", "1"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert len(lines) == 1
     assert lines[0].startswith("2026-01-01T13:00:00Z")
 
 
-def test_history_ambiguous_name(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_history_ambiguous_name(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["history", "BAG"]) == 2
     err = capsys.readouterr().err
     assert "d2" in err
     assert "d3" in err
 
 
-def test_history_unknown_lists_candidates(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_history_unknown_lists_candidates(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["history", "nope"]) == 2
     assert "d1" in capsys.readouterr().err
 
 
-def test_history_since(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_history_since(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["history", "d1", "--since", "2026-01-01T12:30:00Z"]) == 0
     assert len(capsys.readouterr().out.strip().splitlines()) == 1
 
 
-def test_export_csv(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
+def test_export_csv(db: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["export", "--format", "csv"]) == 0
     rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
     assert tuple(rows[0]) == commands.EXPORT_COLUMNS
@@ -178,7 +192,7 @@ def test_export_csv(db: Store, capsys: pytest.CaptureFixture[str]) -> None:
     assert {r["device_name"] for r in rows} == {"Keys", "Bag"}
 
 
-def test_export_json_to_file(db: Store, tmp_path: Path) -> None:
+def test_export_json_to_file(db: Path, tmp_path: Path) -> None:
     out = tmp_path / "x.json"
     assert main(["export", "--format", "json", "--device", "Keys", "--out", str(out)]) == 0
     data = json.loads(out.read_text())
@@ -188,7 +202,7 @@ def test_export_json_to_file(db: Store, tmp_path: Path) -> None:
     assert data[0]["device_name"] == "Keys"
 
 
-def test_export_ambiguous_device(db: Store) -> None:
+def test_export_ambiguous_device(db: Path) -> None:
     assert main(["export", "--device", "bag"]) == 2
 
 
@@ -198,3 +212,31 @@ def test_setup_logging_quiets_httpx(monkeypatch: pytest.MonkeyPatch) -> None:
     cli._setup_logging("INFO")
     assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING
     assert logging.getLogger("httpcore").getEffectiveLevel() == logging.WARNING
+
+
+@pytest.mark.parametrize(
+    "argv", [["status", "--no-gateway"], ["history", "keys"], ["export", "--format", "csv"]]
+)
+def test_read_only_commands_fail_on_a_missing_database(
+    argv: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    database = tmp_path / "data" / "t.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    assert main(argv) == 1
+    captured = capsys.readouterr()
+    assert "no database" in captured.err
+    assert captured.out == ""
+    assert not database.parent.exists()  # only `run` creates the directory
+
+
+def test_unsupported_database_url_fails_at_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    assert main(["run"]) == 1
+    assert "sqlite://" in capsys.readouterr().err

@@ -6,7 +6,9 @@ license = "MIT"
 requires-python = ">=3.15"
 dependencies = [
     "findhub-contract",
-    "sqlalchemy>=2.1",
+    "sqlalchemy[asyncio]>=2.1",
+    "sqlmodel>=0.0.22",
+    "aiosqlite>=0.21",
     "pydantic-settings>=2.11",
     "httpx>=0.28",
 ]

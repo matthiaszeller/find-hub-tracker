@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+import sys
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -10,7 +11,8 @@ from datetime import UTC, datetime
 from findhub_tracker.app import commands
 from findhub_tracker.app.settings import TrackerSettings
 from findhub_tracker.app.wiring import run_tracker
-from findhub_tracker.persistence.store import Store
+from findhub_tracker.errors import TrackerError
+from findhub_tracker.persistence.database import open_existing
 
 
 def _parse_time(text: str) -> datetime:
@@ -59,19 +61,28 @@ def _setup_logging(level: str) -> None:
             handler.formatter.converter = time.gmtime
 
 
+async def _read_only(args: argparse.Namespace, settings: TrackerSettings) -> int:
+    """Run ``status``, ``history`` or ``export`` against an existing database."""
+    async with open_existing(settings.database_url) as sessions:
+        match args.command:
+            case "status":
+                return await commands.status(settings, sessions, no_gateway=args.no_gateway)
+            case "history":
+                return await commands.history(sessions, args)
+            case _:
+                return await commands.export(sessions, args)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point; returns the process exit code."""
     args = _build_parser().parse_args(argv)
     settings = TrackerSettings()
     _setup_logging(settings.log_level)
-    if args.command == "run":
-        asyncio.run(run_tracker(settings))
-        return 0
-    store = Store.from_url(settings.database_url)
-    match args.command:
-        case "status":
-            return commands.status(settings, store, no_gateway=args.no_gateway)
-        case "history":
-            return commands.history(store, args)
-        case _:
-            return commands.export(store, args)
+    try:
+        if args.command == "run":
+            asyncio.run(run_tracker(settings))
+            return 0
+        return asyncio.run(_read_only(args, settings))
+    except TrackerError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 1

@@ -3,11 +3,18 @@
 import ipaddress
 import socket
 import sys
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from findhub_tracker.persistence.database import (
+    SessionFactory,
+    create_engine,
+    create_schema,
+    create_session_factory,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +34,15 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
     yield
+
+
+@pytest.fixture
+async def sessions() -> AsyncIterator[SessionFactory]:
+    """Sessions on a fresh in-memory database with the schema created."""
+    engine = create_engine("sqlite://")
+    await create_schema(engine)
+    yield create_session_factory(engine)
+    await engine.dispose()
 
 
 # Make ``tests/fakes.py`` importable as ``fakes`` under ``--import-mode=importlib``.

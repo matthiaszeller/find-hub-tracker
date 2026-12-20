@@ -15,6 +15,7 @@ from findhub_contract import (
     HealthStatus,
     LocateResult,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from findhub_tracker.adapters.heartbeat import Heartbeat
 from findhub_tracker.app.settings import TrackerSettings
@@ -26,10 +27,11 @@ from findhub_tracker.domain.health import (
     locatable,
     locate_policy,
 )
-from findhub_tracker.domain.models import DeviceInfo, LocationFix, fix_from_report
+from findhub_tracker.domain.models import LocationFix, TrackedDevice
 from findhub_tracker.domain.movement import movement
 from findhub_tracker.domain.notifications import notification_for
-from findhub_tracker.persistence.store import Store
+from findhub_tracker.persistence import queries
+from findhub_tracker.persistence.database import SessionFactory
 from findhub_tracker.services.clock import utcnow
 from findhub_tracker.services.ports import Notifier
 
@@ -75,8 +77,18 @@ async def _wait(stop: asyncio.Event, delay: float) -> None:
 type _Outcome = LocateResult | GatewayError
 
 
+@dataclass(frozen=True)
+class _Saved:
+    """What the write transaction did for one located device."""
+
+    fixes: list[LocationFix]
+    previous: LocationFix | None
+    """The newest earlier fix with coordinates, read before this cycle's fixes were stored."""
+    inserted: int
+
+
 def _unexpected_failure() -> GatewayError:
-    """The failure recorded for a device whose locate or save raised something unexpected."""
+    """The failure recorded for a device whose locate raised something unexpected."""
     return GatewayError(TRACKER_ERROR_CODE, title="unexpected tracker error")
 
 
@@ -87,14 +99,14 @@ class TrackerService:
         self,
         *,
         client: GatewayClient,
-        store: Store,
+        sessions: SessionFactory,
         notifier: Notifier,
         heartbeat: Heartbeat | None,
         settings: TrackerSettings,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self._client = client
-        self._store = store
+        self._sessions = sessions
         self._notifier = notifier
         self._heartbeat = heartbeat
         self._settings = settings
@@ -144,38 +156,24 @@ class TrackerService:
             events += self._rules.on_cycle_health(health, at, devices_error=devices_error)
 
             if devices is not None:
-                infos = [
-                    DeviceInfo(
-                        id=d.id,
-                        name=d.name,
-                        type=d.type,
-                        manufacturer=d.manufacturer,
-                        model=d.model,
-                        last_listed_at=at,
-                    )
-                    for d in devices
-                ]
-                await asyncio.to_thread(self._store.upsert_devices, infos)
+                infos = [TrackedDevice.from_listing(d, listed_at=at) for d in devices]
                 outcomes = await self._locate_all([d.id for d in devices])
+                saved = await self._save(infos, outcomes, at)
+                if saved is None:
+                    healthy = False
                 for info in infos:
                     outcome = outcomes[info.id]
                     if isinstance(outcome, LocateResult):
-                        try:
-                            inserted, moved = await self._persist(info, outcome, at)
-                        except Exception:
-                            # A database problem, not a locate failure: no rule sees it, but
-                            # the cycle is reported unhealthy.
-                            _log.exception("saving fixes of %s failed", info.id)
+                        if saved is None:
                             failed += 1
-                            healthy = False
                             continue
-                        else:
-                            located += 1
-                            new_fixes += inserted
-                            events += self._rules.on_locate_ok(info.id, info.name, at)
-                            if moved is not None:
-                                events.append(moved)
-                            continue
+                        located += 1
+                        new_fixes += saved[info.id].inserted
+                        events += self._rules.on_locate_ok(info.id, info.name, at)
+                        moved = self._moved(info, saved[info.id], at)
+                        if moved is not None:
+                            events.append(moved)
+                        continue
                     failed += 1
                     if locate_policy(outcome.code) is LocatePolicy.COUNT_AND_REFRESH:
                         self._refresh_devices = True
@@ -288,28 +286,49 @@ class TrackerService:
                 tg.create_task(one(device_id))
         return outcomes
 
-    async def _persist(
-        self, info: DeviceInfo, result: LocateResult, at: datetime
-    ) -> tuple[int, DomainEvent | None]:
-        fixes = [fix_from_report(info.id, r, at) for r in result.reports]
+    async def _save(
+        self, devices: list[TrackedDevice], outcomes: dict[str, _Outcome], at: datetime
+    ) -> dict[str, _Saved] | None:
+        """Write the cycle's devices and fixes in one transaction, after all network calls.
 
-        def work() -> tuple[LocationFix | None, int]:
-            prev = self._store.last_fix(info.id, with_coordinates=True)
-            return prev, self._store.save_fixes(fixes)
+        Returns:
+            What was stored per located device, or ``None`` if the database failed, in which
+            case nothing of the cycle was stored. That is a database problem, not a locate
+            failure: no rule sees it, but the cycle is reported unhealthy.
+        """
+        saved: dict[str, _Saved] = {}
+        try:
+            async with self._sessions() as session, session.begin():
+                await queries.upsert_devices(session, devices)
+                for device in devices:
+                    outcome = outcomes[device.id]
+                    if not isinstance(outcome, LocateResult):
+                        continue
+                    fixes = [
+                        LocationFix.from_report(r, device_id=device.id, received_at=at)
+                        for r in outcome.reports
+                    ]
+                    previous = await queries.find_last_fix(
+                        session, device.id, with_coordinates=True
+                    )
+                    inserted = await queries.save_fixes(session, fixes)
+                    saved[device.id] = _Saved(fixes, previous, inserted)
+        except SQLAlchemyError:
+            _log.exception("saving the cycle's fixes failed; none were stored")
+            return None
+        return saved
 
-        prev, inserted = await asyncio.to_thread(work)
-        with_coords = [f for f in fixes if f.has_coordinates]
+    def _moved(self, device: TrackedDevice, saved: _Saved, at: datetime) -> DomainEvent | None:
+        with_coords = [f for f in saved.fixes if f.has_coordinates]
         if not with_coords:
-            return inserted, None
-        newest = max(with_coords, key=lambda f: f.observed_at)
-        moved = movement(
-            prev,
-            newest,
-            device_name=info.name,
+            return None
+        return movement(
+            saved.previous,
+            max(with_coords, key=lambda f: f.observed_at),
+            device_name=device.name,
             threshold_m=self._settings.move_threshold_m,
             at=at,
         )
-        return inserted, moved
 
     async def _notify(self, events: list[DomainEvent]) -> None:
         for event in events:
@@ -323,7 +342,8 @@ class TrackerService:
             return
         cutoff = at - timedelta(days=self._settings.retention_days)
         try:
-            deleted = await asyncio.to_thread(self._store.prune, cutoff)
+            async with self._sessions() as session, session.begin():
+                deleted = await queries.prune_fixes(session, cutoff)
         except Exception:
             _log.exception("pruning failed")
         else:

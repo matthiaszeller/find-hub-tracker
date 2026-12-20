@@ -1,9 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from findhub_contract import LocationReport, ReportSource, ReportStatus
 
-from findhub_tracker.domain.models import LocationFix, fix_from_report
+from findhub_tracker.domain.models import LocationFix
 from findhub_tracker.domain.movement import movement
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -25,12 +24,9 @@ def make_fix(
         received_at=t,
         latitude=lat,
         longitude=lon,
-        altitude_m=None,
         accuracy_m=accuracy,
         source="own",
         status="last_known",
-        semantic_label=None,
-        battery_pct=None,
     )
 
 
@@ -63,19 +59,3 @@ def test_movement_table(
         assert ev.device_name == "Phone"
         assert ev.previous is prev and ev.current is cur
         assert ev.distance_m == pytest.approx(111.2, abs=1.0)
-
-
-def test_fix_from_report() -> None:
-    r = LocationReport(
-        observed_at=datetime(2026, 1, 1, tzinfo=UTC),
-        latitude=1.0,
-        longitude=2.0,
-        accuracy_m=5.0,
-        source=ReportSource.NETWORK,
-        status=ReportStatus.CROWDSOURCED,
-        battery_pct=40,
-    )
-    f = fix_from_report("d1", r, T0)
-    assert (f.device_id, f.source, f.status, f.battery_pct) == ("d1", "network", "crowdsourced", 40)
-    assert f.received_at == T0 and f.has_coordinates
-    assert not make_fix(lat=None, lon=None).has_coordinates

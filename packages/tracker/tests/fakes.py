@@ -1,6 +1,5 @@
 """Shared test doubles: scripted gateway, recording notifier, fixed clock."""
 
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -22,10 +21,7 @@ from findhub_contract import (
 )
 
 from findhub_tracker.adapters.heartbeat import Heartbeat
-from findhub_tracker.domain.models import DeviceInfo, LocationFix
 from findhub_tracker.domain.notifications import Notification
-from findhub_tracker.persistence.database import make_engine
-from findhub_tracker.persistence.store import Store
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -152,38 +148,6 @@ class RecordingNotifier:
         self.sent.append(n)
         if self.fail:
             raise RuntimeError("notifier failed")
-
-
-class FailingStore(Store):
-    """An in-memory ``Store`` whose chosen operations raise ``RuntimeError``.
-
-    ``fail_prunes`` makes only the first N prunes fail.
-    """
-
-    def __init__(
-        self, *, fail_save: bool = False, fail_upsert: bool = False, fail_prunes: int = 0
-    ) -> None:
-        super().__init__(make_engine("sqlite://"))
-        self.fail_save = fail_save
-        self.fail_upsert = fail_upsert
-        self.fail_prunes = fail_prunes
-        self.prune_calls = 0
-
-    def save_fixes(self, fixes: Sequence[LocationFix]) -> int:
-        if self.fail_save:
-            raise RuntimeError("save failed")
-        return super().save_fixes(fixes)
-
-    def upsert_devices(self, devices: Sequence[DeviceInfo]) -> None:
-        if self.fail_upsert:
-            raise RuntimeError("upsert failed")
-        super().upsert_devices(devices)
-
-    def prune(self, older_than: datetime) -> int:
-        self.prune_calls += 1
-        if self.prune_calls <= self.fail_prunes:
-            raise RuntimeError("prune failed")
-        return super().prune(older_than)
 
 
 class RecordingHeartbeat(Heartbeat):
