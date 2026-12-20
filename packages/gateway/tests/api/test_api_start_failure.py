@@ -29,7 +29,7 @@ async def test_failed_start_leaves_app_up_and_degraded(
 ) -> None:
     backend = backend_type([Device(id="d1", name="Keys")])
     backend.channel.healthy = False  # what an unstarted Google channel reports
-    settings = settings.model_copy(update={"push_restart_timeout_s": 0.05})
+    settings = settings.model_copy(update={"push_start_timeout_s": 0.05})
     app = create_app(assemble_services(backend, settings), token=None)
     async with (
         app.router.lifespan_context(app),

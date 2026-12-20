@@ -13,7 +13,9 @@ from findhub_gateway.services.watchdog import PushWatchdog
 
 log = logging.getLogger(__name__)
 
-STOP_TIMEOUT_S = 10
+# Covers the receiver's worst-case stop (a late setup wait plus ``async_stop``, 2 x 5 s in
+# ``google.fcm``) and then the session close, with margin; services cannot import google.
+STOP_TIMEOUT_S = 15
 
 
 @dataclass(frozen=True)

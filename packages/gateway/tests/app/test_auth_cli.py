@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
@@ -8,9 +9,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from findhub_contract import ProblemCode
 
 from findhub_gateway.app import auth_cli
+from findhub_gateway.errors import ProblemError
 from findhub_gateway.google import backend, login
+from findhub_gateway.google.error_map import Mapped
 
 ENV = "GOOGLEFINDMY_CLI_PROCESS"
 
@@ -38,6 +42,7 @@ class Harness:
         self.out = out
         self.calls: list[str] = []
         self.env_at_login: str | None = None
+        self.options_at_login: Any = None
         self.login_error: BaseException | None = None
         self.clear_result: Any = "restore"
         self.vault_error: BaseException | None = None
@@ -86,6 +91,7 @@ class Harness:
     def _ensure_authenticated(self) -> bool:
         self.calls.append("ensure_authenticated")
         self.env_at_login = os.environ.get(ENV)
+        self.options_at_login = self.options.get()
         if self.login_error is not None:
             raise self.login_error
         self.out.write_text(json.dumps({"aas_token": "a", "shared_key": "k"}))
@@ -175,17 +181,63 @@ def test_options_and_debug(h: Harness) -> None:
     auth_cli.run(["--out", str(h.out), "--reauth", "--debug", "--no-account-check"])
     assert h.options.get().reauth is True
     assert h.options.get().account_check is False
+    # the sign-in thread sees the options set in this context
+    assert (h.options_at_login.reauth, h.options_at_login.account_check) == (True, False)
     assert h.calls[:4] == ["load_fork", "logging(True)", "clear", "ensure_authenticated"]
     assert "restore" not in h.calls
 
 
-@pytest.mark.parametrize("error", [SystemExit(3), KeyboardInterrupt(), RuntimeError("x")])
+@pytest.mark.parametrize("error", [SystemExit(3), KeyboardInterrupt()])
 def test_reauth_failure_restores_and_reraises(h: Harness, error: BaseException) -> None:
     h.login_error = error
     with pytest.raises(type(error)):
         auth_cli.run(["--out", str(h.out), "--reauth"])
     assert h.calls[-1] == "restore"
     assert "register('')" not in h.calls
+
+
+@pytest.mark.parametrize("where", ["sign_in", "bounded_step"])
+def test_fork_exception_exits_4_with_a_message(
+    h: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    where: str,
+) -> None:
+    monkeypatch.setattr(
+        login, "map_exception", lambda exc: Mapped(ProblemError(ProblemCode.INTERNAL_ERROR))
+    )
+    if where == "sign_in":
+        h.login_error = RuntimeError("selenium blew up")
+    else:
+        h.vault_error = RuntimeError("selenium blew up")
+    assert auth_cli.run(["--out", str(h.out)]) == 4
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1  # the log (traceback) goes to stderr
+    assert out.startswith("login failed: RuntimeError: selenium blew up")
+    assert h.calls[-1] == ("cache.close" if where == "bounded_step" else "ensure_authenticated")
+
+
+def test_fork_exception_with_reauth_restores_tokens(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        login, "map_exception", lambda exc: Mapped(ProblemError(ProblemCode.INTERNAL_ERROR))
+    )
+    h.login_error = RuntimeError("selenium blew up")
+    assert auth_cli.run(["--out", str(h.out), "--reauth"]) == 4
+    assert "restore" in h.calls
+    assert "register('')" not in h.calls
+
+
+def test_person_step_timeout_exits_4_naming_the_step(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(login, "PERSON_STEP_TIMEOUT_S", 0.01)
+    h.fork._ensure_authenticated = lambda: release.wait(10)
+    assert auth_cli.run(["--out", str(h.out)]) == 4
+    release.set()
+    assert "browser sign-in" in capsys.readouterr().out
 
 
 def test_reauth_with_nothing_to_clear(h: Harness) -> None:

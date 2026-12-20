@@ -62,7 +62,7 @@ def assemble_services(
         watchdog=watchdog,
         catalog=catalog,
         locator=locator,
-        start_timeout_s=settings.push_restart_timeout_s,
+        start_timeout_s=settings.push_start_timeout_s,
     )
 
 

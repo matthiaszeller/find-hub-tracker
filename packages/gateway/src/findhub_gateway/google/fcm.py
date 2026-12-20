@@ -11,7 +11,7 @@ from findhub_gateway.google.session import GoogleSession
 from findhub_gateway.services import PushSnapshot
 
 _LOGGER = logging.getLogger(__name__)
-# Bounds the receiver stop; shorter than the backend stop that contains it (services.runtime).
+# Bounds each of the receiver stop's two waits; the backend stop (services.runtime) allows both.
 RECEIVER_STOP_TIMEOUT_S: Final = 5.0
 _ENTRY_ID = ""  # the standalone setup initialises the receiver for entry ""
 

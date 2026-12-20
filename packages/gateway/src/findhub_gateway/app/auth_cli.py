@@ -12,9 +12,10 @@ import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Final
 
-from findhub_contract import AuthState
+from findhub_contract import AuthState, Device
 
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.google import finish_login, prepare_fork, read_auth_state, sign_in
@@ -72,6 +73,11 @@ def _exit_code(state: AuthState) -> int:
     return EXIT_OK if state is AuthState.OK else EXIT_INCOMPLETE
 
 
+async def _login(fork: ModuleType, *, reauth: bool) -> list[Device]:
+    await sign_in(fork, reauth=reauth)
+    return await finish_login(fork)
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; returns the process exit code."""
     args = _build_parser().parse_args(argv)
@@ -84,12 +90,11 @@ def run(argv: Sequence[str] | None = None) -> int:
     if (problem := _missing_browser_extra()) is not None:
         _write(f"browser login needs extra packages ({problem}); {_INSTALL_HINT}")
         return EXIT_MISSING_EXTRA
-    fork = prepare_fork(
-        out, reauth=args.reauth, debug=args.debug, account_check=not args.no_account_check
-    )
     try:
-        sign_in(fork, reauth=args.reauth)
-        devices = asyncio.run(finish_login(fork))
+        fork = prepare_fork(
+            out, reauth=args.reauth, debug=args.debug, account_check=not args.no_account_check
+        )
+        devices = asyncio.run(_login(fork, reauth=args.reauth))
     except ImportError as exc:
         _write(f"browser login needs extra packages ({exc}); {_INSTALL_HINT}")
         return EXIT_MISSING_EXTRA

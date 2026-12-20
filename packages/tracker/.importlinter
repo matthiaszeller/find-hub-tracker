@@ -10,6 +10,7 @@ layers =
     findhub_tracker.services
     findhub_tracker.persistence | findhub_tracker.adapters
     findhub_tracker.domain
+    findhub_tracker.errors
 
 [importlinter:contract:domain-pure]
 # import-linter cannot forbid submodules of external packages, so findhub_contract.client,

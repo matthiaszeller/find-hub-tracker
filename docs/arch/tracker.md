@@ -1,6 +1,6 @@
 # Map: `findhub_tracker` (packages/tracker)
 
-Checked against `9ae2595`. Numbers and import graph: `make stats`. Judgement and history:
+Checked against `c1ccf39`. Numbers and import graph: `make stats`. Judgement and history:
 `docs/refactor/`. Overview of all packages: [overview.md](overview.md); the HTTP client the
 tracker uses and its timeouts: [contract.md](contract.md).
 
@@ -16,8 +16,8 @@ history. It never imports `findhub_gateway` (GPL boundary, enforced by import-li
 Layers follow `packages/tracker/.importlinter`: a layer may import only from layers below it,
 and `persistence` and `adapters` do not import each other. Only `app` reads settings
 (`app.settings`). The `domain` imports no I/O library (`httpx`, `aiosqlite`, `pydantic_settings`,
-and in `domain/ruff.toml` also the async engine and `GatewayClient`). `errors` is outside the
-layers: it holds the exceptions every layer may raise or catch. Each subpackage exports its public
+and in `domain/ruff.toml` also the async engine and `GatewayClient`). `errors` is the lowest
+layer: it holds the exceptions every layer may raise or catch and imports none of them. Each subpackage exports its public
 names from its `__init__`.
 
 Derived from: `packages/tracker/.importlinter`, `packages/tracker/ruff.toml`,
@@ -56,7 +56,9 @@ flowchart TB
         domain_notifications["domain.notifications<br/>notification_for"]
         domain_geo["domain.geo<br/>haversine_m"]
     end
-    errors["errors<br/>TrackerError, NotificationFailed"]
+    subgraph errors["errors"]
+        errors_module["errors<br/>TrackerError, NotificationFailed"]
+    end
     ext_contract["findhub_contract<br/>external, HTTP client and wire models"]
     ext_io["httpx, aiosqlite, pydantic_settings<br/>external, not for domain"]
     ext_gateway["findhub_gateway<br/>external, forbidden"]
@@ -80,7 +82,7 @@ flowchart TB
 
 Not drawn: module-to-module imports (`make stats` lists them), `__init__` modules (they only
 re-export), and tests (they mirror the tree). `errors` is used by `app.cli`,
-`persistence.database` and `services.poll_cycle`.
+`persistence.database` and `services.poll_cycle`; no arrow is drawn to it.
 
 | module | responsibility | key public names |
 |---|---|---|

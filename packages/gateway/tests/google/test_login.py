@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +13,7 @@ from findhub_contract import Device, ProblemCode
 
 from findhub_gateway.errors import ProblemError
 from findhub_gateway.google import login
+from findhub_gateway.google.error_map import Mapped
 
 DEVICE = Device(id="d1", name="Pixel", type="phone")
 
@@ -53,6 +55,11 @@ class FakeFork:
         self.calls.append("deferred.enter")
         yield
         self.calls.append("deferred.exit")
+
+
+def _unmapped(exc: BaseException) -> Mapped:
+    """Stand-in for the fork-aware mapping: what an exception it does not know becomes."""
+    return Mapped(ProblemError(ProblemCode.INTERNAL_ERROR))
 
 
 @pytest.fixture
@@ -137,7 +144,7 @@ async def test_hanging_cleanup_does_not_hang(fake_fork: FakeFork) -> None:
     assert fake_fork.calls[-1] == "cache.close"
 
 
-def test_sign_in_restores_tokens_when_login_fails() -> None:
+async def test_sign_in_restores_tokens_when_login_fails() -> None:
     calls: list[str] = []
 
     def fail() -> None:
@@ -148,16 +155,16 @@ def test_sign_in_restores_tokens_when_login_fails() -> None:
         _ensure_authenticated=fail,
     )
     with pytest.raises(SystemExit):
-        login.sign_in(fork, reauth=True)  # type: ignore[arg-type]
+        await login.sign_in(fork, reauth=True)  # type: ignore[arg-type]
     assert calls == ["restore"]
 
 
-def test_sign_in_without_reauth_clears_nothing() -> None:
+async def test_sign_in_without_reauth_clears_nothing() -> None:
     fork = SimpleNamespace(
         _clear_stale_tokens_for_reauth=lambda: pytest.fail("cleared"),
         _ensure_authenticated=lambda: True,
     )
-    login.sign_in(fork, reauth=False)  # type: ignore[arg-type]
+    await login.sign_in(fork, reauth=False)  # type: ignore[arg-type]
 
 
 def test_prepare_fork_sets_flag_and_options(
@@ -181,14 +188,83 @@ def test_prepare_fork_sets_flag_and_options(
     assert os.environ.pop("FHT_TEST_CLI") == "1"
 
 
-async def test_vault_keys_are_not_bounded(fake_fork: FakeFork) -> None:
+async def test_vault_keys_are_bounded_by_the_person_step_bound(
+    fake_fork: FakeFork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(login, "PERSON_STEP_TIMEOUT_S", 0.01)
     fake_fork.hang = "vault"
-    task = asyncio.ensure_future(login.finish_login(fake_fork))  # type: ignore[arg-type]
-    await asyncio.sleep(0.1)
-    assert not task.done()
+    with pytest.raises(ProblemError, match="vault keys") as info:
+        await login.finish_login(fake_fork)  # type: ignore[arg-type]
+    assert info.value.code is ProblemCode.UPSTREAM_ERROR
+    assert fake_fork.calls[-1] == "cache.close"
+
+
+async def test_sign_in_that_outlasts_the_bound_fails_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    release = threading.Event()
+    monkeypatch.setattr(login, "PERSON_STEP_TIMEOUT_S", 0.01)
+    fork = SimpleNamespace(
+        _clear_stale_tokens_for_reauth=lambda: lambda: calls.append("restore"),
+        _ensure_authenticated=lambda: release.wait(10),
+    )
+    with pytest.raises(ProblemError, match="browser sign-in") as info:
+        await login.sign_in(fork, reauth=True)  # type: ignore[arg-type]
+    release.set()
+    assert info.value.code is ProblemCode.UPSTREAM_ERROR
+    assert calls == ["restore"]
+
+
+async def test_cancelled_sign_in_restores_tokens() -> None:
+    calls: list[str] = []
+    release = threading.Event()
+    fork = SimpleNamespace(
+        _clear_stale_tokens_for_reauth=lambda: lambda: calls.append("restore"),
+        _ensure_authenticated=lambda: release.wait(10),
+    )
+    task = asyncio.ensure_future(login.sign_in(fork, reauth=True))  # type: ignore[arg-type]
+    await asyncio.sleep(0.05)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    release.set()
+    assert calls == ["restore"]
+
+
+async def test_our_own_problem_passes_through_unchanged() -> None:
+    problem = ProblemError(ProblemCode.PUSH_UNAVAILABLE)
+
+    def fail() -> None:
+        raise problem
+
+    with pytest.raises(ProblemError) as info:
+        await login.sign_in(SimpleNamespace(_ensure_authenticated=fail), reauth=False)  # type: ignore[arg-type]
+    assert info.value is problem
+
+
+async def test_sign_in_maps_a_fork_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(login, "map_exception", _unmapped)
+
+    def fail() -> None:
+        raise ValueError("boom")
+
+    with pytest.raises(ProblemError, match="ValueError: boom") as info:
+        await login.sign_in(SimpleNamespace(_ensure_authenticated=fail), reauth=False)  # type: ignore[arg-type]
+    assert info.value.code is ProblemCode.INTERNAL_ERROR
+
+
+async def test_finish_login_maps_a_fork_exception(
+    fake_fork: FakeFork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(login, "map_exception", _unmapped)
+
+    async def broken(*args: Any) -> None:
+        raise ValueError("boom")
+
+    fake_fork._ensure_aas_token = broken  # type: ignore[method-assign]
+    with pytest.raises(ProblemError, match="ValueError: boom"):
+        await login.finish_login(fake_fork)  # type: ignore[arg-type]
     assert fake_fork.calls[-1] == "cache.close"
 
 
@@ -200,8 +276,10 @@ async def test_fork_request_timeout_is_not_reported_as_ours(
 
     monkeypatch.setattr(login, "DEVICE_LIST_TIMEOUT_S", 60.0)
     monkeypatch.setattr(login, "fetch_devices", fetch)
-    with pytest.raises(TimeoutError, match="request timed out"):
+    monkeypatch.setattr(login, "map_exception", _unmapped)
+    with pytest.raises(ProblemError, match="request timed out") as info:
         await login.finish_login(fake_fork)  # type: ignore[arg-type]
+    assert "timed out after" not in str(info.value)
 
 
 async def test_keyboard_interrupt_still_cleans_up(fake_fork: FakeFork) -> None:

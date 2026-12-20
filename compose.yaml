@@ -17,6 +17,7 @@ services:
       interval: 60s
       retries: 3
       start_period: 60s
+    stop_grace_period: 30s # above STOP_TIMEOUT_S (15 s); Docker defaults to 10 s
     restart: unless-stopped # the watchdog exits the process; unhealthy alone restarts nothing
     # no ports: reachable only from the tracker
 

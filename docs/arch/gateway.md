@@ -1,6 +1,6 @@
 # Map: `findhub_gateway` (`packages/gateway/src/findhub_gateway/`, without `_vendor/`)
 
-Checked against `9ae2595`.
+Checked against `c1ccf39`.
 
 The gateway is the only process that talks to Google Find Hub. It serves the `/v1` HTTP
 contract ([`gateway-api.md`](../rewrite/gateway-api.md); wire models and problem codes are owned
@@ -136,7 +136,7 @@ sequenceDiagram
     S->>W: build_services(GatewaySettings(), on_give_up=give_up)
     W->>B: creates GoogleSession(secrets_path, fork_log_level), FcmPushChannel(session), GoogleBackend(session, channel)
     W->>WD: creates PushWatchdog(backend.push_channel, timings, on_give_up)
-    W->>R: creates GatewayServices(backend, watchdog, DeviceCatalog, LocateService(push=watchdog), start_timeout_s=push_restart_timeout_s)
+    W->>R: creates GatewayServices(backend, watchdog, DeviceCatalog, LocateService(push=watchdog), start_timeout_s=push_start_timeout_s)
     Note over W: GATEWAY_BACKEND=fake builds DemoBackend instead: auth ok, push always healthy
     S->>R: uvicorn.run(create_app(services, token)): lifespan enters running()
     R->>B: start() within asyncio.timeout(start_timeout_s)
@@ -157,13 +157,13 @@ sequenceDiagram
     end
     R->>WD: cancel the run task
     R->>B: stop() within asyncio.timeout(STOP_TIMEOUT_S)
-    B->>C: stop() within RECEIVER_STOP_TIMEOUT_S
+    B->>C: stop(): late-setup wait and receiver stop, each RECEIVER_STOP_TIMEOUT_S
     B->>B: session.close()
 ```
 
 - `create_app` builds nothing; it receives the finished `GatewayServices`.
-- **Surprise: the start bound is the restart bound.** `start_timeout_s` is filled from
-  `push_restart_timeout_s` in `app.wiring`; there is no setting of its own.
+- The start bound is its own setting: `start_timeout_s` is filled from `push_start_timeout_s`
+  in `app.wiring` (default 30 s, like the restart bound).
 - **Surprise: the push channel is offered before its start has succeeded.** When auth is ok,
   `_push_started` is set first, so `push_channel()` returns the channel even if its start then
   fails or times out; the watchdog sees it unhealthy and restarts it. Only a credential state
@@ -294,9 +294,9 @@ flowchart TD
     check{"--check given?"}
     state["read_auth_state<br/>EXIT_OK 0 if ok, else EXIT_INCOMPLETE 2"]
     extra{"selenium and undetected_chromedriver importable?"}
-    signin["prepare_fork, then sign_in: browser<br/>--reauth restores cleared tokens on failure"]
+    signin["prepare_fork, then sign_in: browser<br/>PERSON_STEP_TIMEOUT_S 15 min<br/>--reauth restores cleared tokens on failure"]
     aas["aas token<br/>TOKEN_TIMEOUT_S 60 s"]
-    vault["vault keys: may reopen the browser"]
+    vault["vault keys: may reopen the browser<br/>PERSON_STEP_TIMEOUT_S 15 min"]
     adm["adm token<br/>CACHE_TIMEOUT_S 10 s"]
     rcv["push receiver<br/>PUSH_RECEIVER_TIMEOUT_S 60 s"]
     reg["push registration<br/>PUSH_REGISTRATION_TIMEOUT_S 90 s"]
@@ -311,6 +311,8 @@ flowchart TD
     extra -->|"no"| exit1
     extra -->|"yes"| signin
     signin -.->|"ImportError"| exit1
+    signin -.->|"ProblemError"| exit4
+    vault -.->|"ProblemError"| exit4
     signin --> aas --> vault --> adm --> rcv --> reg --> dev --> stop --> state
     aas -.->|"ProblemError"| exit4
     adm -.->|"ProblemError"| exit4
@@ -323,12 +325,20 @@ flowchart TD
     class signin,vault person
 ```
 
-- Yellow steps wait for a person and have no timeout by design.
-- Only the five bounded steps turn a timeout into a `ProblemError` (exit 4). **Surprise: any
-  other exception from the fork inside those steps is not caught** and ends the process with a
-  traceback; the fork's own `SystemExit` codes also pass through. A blocking call the fork runs
-  in a thread (the gpsoauth exchange in the aas step) cannot be cancelled and can delay the exit
-  after its timeout fired.
+- Yellow steps wait for a person; they share one generous bound, `PERSON_STEP_TIMEOUT_S`
+  (15 min), and exit 4 with a message that names the step.
+- Every other bounded step turns its timeout into a `ProblemError` (exit 4), and every other
+  exception the fork raises in `prepare_fork`, `sign_in` or `finish_login` goes once through
+  `map_exception` into a `ProblemError`: exit 4 with a one-line message (an unknown exception also logs its traceback, as a defect report). The
+  fork's own `SystemExit` codes and Ctrl-C pass through, and an `ImportError` is the missing
+  browser extra (exit 1).
+- A blocking call cannot be cancelled. The sign-in runs in a daemon thread, so the process can
+  exit after its bound. After the vault bound the message can come up to about 5 min late
+  (`asyncio.run` waits for the default executor) and the exit is limited by the fork's own
+  Selenium waits; there is no `os._exit`, which would skip the `atexit` hook that closes Chrome.
+  Ctrl-C or a timeout skips the fork's driver shutdown: Chrome is still closed, but its temp
+  profile (after a timeout also chromedriver) may be left behind. Threads the fork starts itself
+  (the gpsoauth exchange in the aas step) can delay the exit after their timeout fired.
 - Not shown: Selenium and Chrome driving, token-cache keys, the fork's CLI logging.
 
 ## Timeout ladder
@@ -345,9 +355,10 @@ in the host login diagram, the client's HTTP timeout in the contract map.
 | `MAX_LOCATE_TIMEOUT_S` | `120 s` | contract | the shared task in `LocateService._run`, semaphore queueing included | `locate_timeout` "within 120 s" for every waiter |
 | `LOCATION_REQUEST_TIMEOUT_S` | `30 s` | the fork (`_vendor` `const.py`), read by `GoogleBackend.locate` | the fork's own wait for the FCM push | fork returns no rows; no push seen gives `locate_timeout` "within 30 s", a push seen gives an empty result |
 | `devices_timeout_s` | `60 s default` | `GatewaySettings`, via `app.wiring` | `DeviceCatalog.list` backend call | `upstream_error` "Device list took longer than 60 s" |
-| `push_restart_timeout_s` | `30 s default` | `GatewaySettings`, via `app.wiring` | one `PushChannel.restart()`, and also `GatewayServices.running`'s `backend.start()` | restart: logged, next check tries again; start: logged, watchdog takes over |
-| `STOP_TIMEOUT_S` | `10 s` | `services.runtime` constant | `backend.stop()` at shutdown | logged, shutdown continues |
-| `RECEIVER_STOP_TIMEOUT_S` | `5 s` | `google.fcm` constant | receiver `async_stop()`, and waiting for a half-built setup | logged; a late setup stops its receiver in a background task |
+| `push_start_timeout_s` | `30 s default` | `GatewaySettings`, via `app.wiring` | `GatewayServices.running`'s `backend.start()` | logged, watchdog takes over |
+| `push_restart_timeout_s` | `30 s default` | `GatewaySettings`, via `app.wiring` | one `PushChannel.restart()` | logged, next check tries again |
+| `STOP_TIMEOUT_S` | `15 s` | `services.runtime` constant | `backend.stop()` at shutdown: the receiver stop (up to 2 x `RECEIVER_STOP_TIMEOUT_S`) and the session close | logged, shutdown continues; compose `stop_grace_period` is 30 s so Docker's default 10 s does not kill it first |
+| `RECEIVER_STOP_TIMEOUT_S` | `5 s` | `google.fcm` constant | each of: receiver `async_stop()`, and waiting for a half-built setup | logged; a late setup stops its receiver in a background task |
 
 With defaults the fork's 30 s fires before the caller's 65 s, and both before the task's 120 s.
 
