@@ -1,200 +1,375 @@
-# Map: `findhub_gateway` (dev 3723424, without `_vendor/`)
+# Map: `findhub_gateway` (`packages/gateway/src/findhub_gateway/`, without `_vendor/`)
 
-The gateway is the only process that talks to Google Find Hub: it serves the `/v1` HTTP
-contract of `docs/rewrite/gateway-api.md` (health, device list, locate) on top of the vendored
-GoogleFindMy-HA fork. It also ships `findhub-auth`, a host-only CLI that runs the fork's
-browser login and writes `secrets.json`.
+Checked against `729f9b1`.
 
-Size: 19 modules, ~1230 source lines, ~2350 test lines (`docs/refactor/baseline.md`). Flat
-package plus one subpackage `google/`; no layer folders.
+The gateway is the only process that talks to Google Find Hub. It serves the `/v1` HTTP
+contract ([`gateway-api.md`](../rewrite/gateway-api.md); wire models and problem codes are owned
+by the [contract map](contract.md)) on top of the vendored GoogleFindMy-HA fork. It also ships
+`findhub-auth`, a host-only CLI that runs the fork's browser login and writes `secrets.json`.
+Two console scripts: `findhub-gateway` is `app.server:main`, `findhub-auth` is
+`app.auth_cli:main`.
 
-## Modules
+## Modules by layer
 
-| Module | Responsibility today | Key public names | Rubric layer it acts as |
-|---|---|---|---|
-| `server` | Process entry: settings, logging, backend choice, uvicorn | `main`, `build_backend`, `give_up`, `setup_logging` | app (wiring) |
-| `settings` | Env-driven config, no prefix | `GatewaySettings` | app |
-| `api` | Builds watchdog, catalog and locator, lifespan, token check, problem handlers, three routes, all inside one function | `create_app` | app (routes **and** wiring) |
-| `auth_cli` | `findhub-auth`: parses arguments, prints, returns exit codes; the fork steps are in `google.login` | `run`, `main`, `EXIT_*` | app (CLI) |
-| `backend` | `Protocol` of what the API needs from Google | `Backend` | services (port) |
-| `devices` | Device list cache, TTL, single-flight refresh, list timeout | `DeviceCatalog` | services |
-| `locate` | Coalescing per device, concurrency cap, deadlines, result normalising | `LocateService` | services |
-| `push` | `PushChannel` protocol, `PushSnapshot`, the escalating `PushWatchdog`, and `utcnow` | `PushChannel`, `PushSnapshot`, `PushWatchdog`, `utcnow` | services + port |
-| `health` | Builds the `/v1/health` body from auth state and watchdog | `compose_health` | services (pure) |
-| `errors` | `GatewayError` (one problem code) and its RFC 9457 `JSONResponse` | `GatewayError`, `problem_response` | domain error + app rendering |
-| `fake` | Scriptable in-memory backend; also the `GATEWAY_BACKEND=fake` demo | `FakeGoogle`, `FakePushChannel` | adapter (prod + tests) |
-| `google.bootstrap` | Loads fork `main.py` as virtual package `custom_components.googlefindmy`, sets env | `load_fork`, `fork_module`, `VENDOR_DIR` | adapter (vendor loader) |
-| `google.session` | Token-cache + aiohttp session lifetime; reads auth state from the file | `GoogleSession`, `read_auth_state` | adapter |
-| `google.fcm` | Fork FCM receiver as a `PushChannel`; proxy that records pushes per device | `FcmPushChannel`, `ReceiverProxy` | adapter |
-| `google.adapter` | `GoogleBackend` (implements `Backend`) and `fetch_devices` | `GoogleBackend`, `fetch_devices` | adapter |
-| `google.errors` | Fork exception -> `GatewayError`, with side effects | `map_exception` | adapter |
-| `google.mapping` | Pure: fork row dicts -> contract `Device` / `LocationReport` | `device_from_row`, `report_from_row`, `type_name` | adapter (pure) |
+Layers are the `layers` contract of `packages/gateway/.importlinter`: a layer imports only the
+ones below it.
+
+| Layer | Modules | Responsibility |
+|---|---|---|
+| `app` | `app.server`, `app.auth_cli`, `app.wiring`, `app.settings` | Process entry and CLI. `wiring` is the one place that reads `GatewaySettings` and builds the objects; `server` runs uvicorn and owns `give_up`. |
+| `api` | `api.app`, `api.routes`, `api.problems`, `api.security` | HTTP only: three routes, bearer-token dependency, RFC 9457 rendering. Builds nothing. |
+| `google` | `google.backend`, `google.bootstrap`, `google.error_map`, `google.fcm`, `google.login`, `google.mapping`, `google.session` | The adapter around the fork. Implements the ports of `services`. `bootstrap` is the only code that loads the fork. |
+| `demo` | `demo` | `DemoBackend`, served when `GATEWAY_BACKEND=fake`. |
+| `services` | `services.ports`, `services.devices`, `services.locate`, `services.watchdog`, `services.health`, `services.runtime` | Use cases with no FastAPI and no fork: device cache, locate coalescing, push watchdog, health body, start and stop of the background work. `ports` holds `Backend`, `PushChannel`, `PushStatus`, `PushSnapshot`. |
+| `errors` | `errors` | `ProblemError` (one problem code) and `locate_timeout`, the one builder of both `locate_timeout` titles. |
+| `clock` | `clock` | `utcnow`. |
 
 Outside `src/`: `scripts/sync_fork.py` (copies and verifies `_vendor/`) and
-`scripts/capture_fixtures.py` (records anonymized fixtures); both import `google.*`.
+`scripts/capture_fixtures.py` (records anonymized fixtures); dev tools, not shown below.
 
-## Dependencies
+## Layers and the fork door
 
-Internal graph (simplified from baseline section 2; no cycles):
+Derived from: `packages/gateway/.importlinter` (layer order, fork-door contract), the imports of
+every module under `src/findhub_gateway/`, `google/bootstrap.py` (`load_fork`, `fork_module`).
 
 ```mermaid
-flowchart LR
-    server --> api & fake & gadapter[google.adapter] & settings
-    api --> devices & locate & push & health & errors & backend & settings
-    locate --> devices & backend & push & errors
-    devices --> backend & errors
-    backend --> push
-    health --> push
-    push --> settings
-    fake --> push & errors
-    auth_cli --> gadapter & gboot[google.bootstrap] & gsession[google.session]
-    gadapter --> gerrors[google.errors] & gfcm[google.fcm] & gmapping[google.mapping] & gsession & gboot & push & errors & settings
-    gerrors --> gsession & gboot & errors
-    gfcm --> gsession & gboot & push
-    gsession --> gboot
+%% arch-check: gateway-layers
+flowchart TB
+    subgraph app["app"]
+        app_server["app.server<br/>findhub-gateway, give_up"]
+        app_auth_cli["app.auth_cli<br/>findhub-auth"]
+        app_wiring["app.wiring<br/>build_services"]
+        app_settings["app.settings<br/>GatewaySettings"]
+    end
+    subgraph api["api"]
+        api_app["api.app<br/>create_app, lifespan"]
+        api_routes["api.routes<br/>three routes"]
+        api_problems["api.problems<br/>problem_response"]
+        api_security["api.security<br/>require_token"]
+    end
+    subgraph google["google"]
+        google_backend["google.backend<br/>GoogleBackend"]
+        google_bootstrap["google.bootstrap<br/>load_fork, fork_module"]
+        google_error_map["google.error_map<br/>map_exception"]
+        google_fcm["google.fcm<br/>FcmPushChannel, ReceiverProxy"]
+        google_login["google.login<br/>host login steps"]
+        google_mapping["google.mapping<br/>fork rows to contract models"]
+        google_session["google.session<br/>GoogleSession, read_auth_state"]
+    end
+    subgraph demo["demo"]
+        demo_backend["demo<br/>DemoBackend"]
+    end
+    subgraph services["services"]
+        services_ports["services.ports<br/>Backend, PushChannel"]
+        services_devices["services.devices<br/>DeviceCatalog"]
+        services_locate["services.locate<br/>LocateService"]
+        services_watchdog["services.watchdog<br/>PushWatchdog"]
+        services_health["services.health<br/>compose_health"]
+        services_runtime["services.runtime<br/>GatewayServices"]
+    end
+    subgraph errors["errors"]
+        errors_mod["errors<br/>ProblemError, locate_timeout"]
+    end
+    subgraph clock["clock"]
+        clock_mod["clock<br/>utcnow"]
+    end
+    vendor["_vendor<br/>GPL fork copy, no __init__"]
+
+    app_server -->|"serves"| api_app
+    app_wiring -->|"builds"| google_backend
+    app_wiring -->|"builds"| google_fcm
+    app_wiring -->|"builds"| google_session
+    app_wiring -->|"builds"| demo_backend
+    app_wiring -->|"builds"| services_runtime
+    app_wiring --> clock_mod
+    app_auth_cli --> google_login
+    app_auth_cli --> google_session
+    app_auth_cli --> errors_mod
+    api_app --> services_runtime
+    api_routes --> services_runtime
+    api_routes --> services_health
+    api_problems --> errors_mod
+    api_security --> errors_mod
+    google_backend -->|"implements Backend"| services_ports
+    google_fcm -->|"implements PushChannel"| services_ports
+    demo_backend -->|"implements Backend"| services_ports
+    google_backend --> errors_mod
+    services_devices --> errors_mod
+    services_locate --> errors_mod
+    services_locate --> clock_mod
+    services_watchdog --> clock_mod
+    google_bootstrap -.->|"importlib, sys.modules"| vendor
 ```
 
-Every module except `settings`, `server`, `google.bootstrap`, `google.fcm` and the `__init__`s imports
-`findhub_contract` (models, `ProblemCode`, `PROBLEM_STATUS`).
+Reading it:
 
-**Seam to `_vendor/`.** No module has a static `import` of `_vendor`. `google.bootstrap`
-execs `_vendor/gfmy/main.py`; everything else is fetched at call time with
-`fork_module("<dotted>")` or as attributes of the loaded `main` module:
+- `findhub_contract` is imported by almost every module and is left out; see the
+  [contract map](contract.md). Third parties: `fastapi` only in `api` and `app`, `uvicorn` in
+  `app.server`, `aiohttp` in `google`.
+- Ports point inward: `services.ports` defines `Backend` and `PushChannel`; `google` and `demo`
+  implement them, `services` never imports either.
+- **The fork door.** Nothing statically imports `_vendor/` (it has no `__init__`, so the layer
+  checker cannot see it; ruff TID251 bans it outside `google/`). `google.bootstrap` execs
+  `_vendor/gfmy/main.py` as the virtual package `custom_components.googlefindmy` with
+  `homeassistant` stubbed, and every other `google` module fetches fork code at call time with
+  `fork_module("<dotted>")`. `app`, `api`, `demo`, `services`, `errors` and `clock` may not
+  import `google.bootstrap`; `app` reaches `google` only through its package.
+- `google.login` calls private fork functions on purpose; it is the one place that does.
 
-| From | Fork module / attribute |
-|---|---|
-| `google.adapter` | `NovaApi.ExecuteAction.LocateTracker.location_request` (`get_location_data_for_device`), `NovaApi.ListDevices.nbe_list_devices`, `ProtoDecoders.decoder`, `ProtoDecoders.DeviceUpdate_pb2` |
-| `google.fcm` | `main._setup_fcm_receiver`; `location_request.register_fcm_receiver_provider` |
-| `google.session` | `main._register_file_cache`, `main._clear_stale_adm_token` |
-| `google.errors` | exception classes from `location_request`, `NovaApi.nova_request`, `SpotApi.spot_request`, `Auth.token_retrieval`, `...LocateTracker.decrypt_locations`, `SpotApi.GetEidInfoForE2eeDevices.get_eid_info_request`, `exceptions`; plus the stubbed `homeassistant.exceptions` |
-| `google.login` (called by `auth_cli`) | `main._ensure_authenticated`, `_clear_stale_tokens_for_reauth`, `_ensure_aas_token`, `_deferred_writes`, `_ensure_vault_keys`, `_clear_stale_adm_token`, `_setup_fcm_receiver`, `_await_push_credentials`, `_register_file_cache`, `_configure_cli_logging`, `_RUN_OPTIONS`/`_RunOptions`; `KeyBackup.shared_key_retrieval._ENV_CLI_PROCESS` |
+## Process lifecycle
 
-Third-party: `fastapi` (`api`, `errors`), `uvicorn` (`server`), `pydantic`/`pydantic_settings`
-(`settings`), `aiohttp` (`google.session`, `google.errors`). The vendored closure
-pulls `cryptography`, `gpsoauth`, `protobuf`, `grpclib`, etc. Extra `auth` (host only):
-`selenium`, `undetected-chromedriver`, `setuptools`.
+Derived from: `app/server.py` (`main`, `give_up`), `app/wiring.py` (`build_services`,
+`assemble_services`), `api/app.py` (`create_app` lifespan), `services/runtime.py`
+(`GatewayServices.running`, `STOP_TIMEOUT_S`), `google/backend.py` (`GoogleBackend.start`,
+`stop`), `google/fcm.py` (`FcmPushChannel.start`, `stop`).
 
-## Public interface
+```mermaid
+%% arch-check: gateway-lifecycle
+sequenceDiagram
+    participant S as app.server
+    participant W as app.wiring
+    participant R as services.runtime<br/>GatewayServices.running
+    participant B as google.backend<br/>GoogleBackend
+    participant C as google.fcm<br/>FcmPushChannel
+    participant WD as services.watchdog<br/>PushWatchdog
+    participant F as fork<br/>_vendor
 
-- **HTTP** (`api.create_app`): `GET /v1/health` (public; 200 if ok, else 503),
-  `GET /v1/devices?refresh=` and `POST /v1/devices/{device_id}/locate` (body
-  `LocateRequest{timeout_s}`, optional), both behind `require_token` when `GATEWAY_TOKEN` is set.
-  Errors are `application/problem+json` via handlers for `GatewayError`,
-  `RequestValidationError` (-> `invalid_request`) and any `Exception` (-> `internal_error`).
-- **CLI**: `findhub-gateway` -> `server:main`; `findhub-auth` -> `auth_cli:main`
-  (`--out` required, `--reauth`, `--debug`, `--no-account-check`, `--check`; exit 0 ok,
-  1 missing `auth` extra, 2 credentials not ok, 4 a login step timed out; fork `SystemExit` codes pass through).
-- **Settings** (`GatewaySettings`, env names = upper-case field): `SECRETS_PATH`,
-  `GATEWAY_HOST`, `GATEWAY_PORT`, `GATEWAY_TOKEN`, `GATEWAY_BACKEND` (`google`|`fake`),
-  `MAX_CONCURRENT_LOCATES`, `DEVICE_CACHE_TTL_S`, `DEVICES_TIMEOUT_S`, `PUSH_CHECK_INTERVAL_S`,
-  `PUSH_STARTUP_GRACE_S`, `PUSH_NUDGE_AFTER_S`, `PUSH_RESTART_AFTER_S`,
-  `PUSH_RESTART_TIMEOUT_S`, `PUSH_RESTART_BACKOFF_MAX_S`, `PUSH_EXIT_AFTER_S`, `LOG_LEVEL`,
-  `FORK_LOG_LEVEL`.
-- **Backend protocol** (`backend.Backend`), implemented by `FakeGoogle` and `GoogleBackend`:
-  `start()`, `stop()`, `auth_state()`, `push_channel() -> PushChannel | None`,
-  `list_devices()`, `locate(device_id, name)`. `GoogleBackend` also has
-  `set_push_failure_hook`, which is not part of the protocol. `PushChannel` (`snapshot`,
-  `nudge`, `restart`) is implemented by `FakePushChannel` and `FcmPushChannel`.
+    S->>W: build_services(GatewaySettings(), on_give_up=give_up)
+    W->>B: creates GoogleSession(secrets_path, fork_log_level), FcmPushChannel(session), GoogleBackend(session, channel)
+    W->>WD: creates PushWatchdog(backend.push_channel, timings, on_give_up)
+    W->>R: creates GatewayServices(backend, watchdog, DeviceCatalog, LocateService(push=watchdog), start_timeout_s=push_restart_timeout_s)
+    Note over W: GATEWAY_BACKEND=fake builds DemoBackend instead: auth ok, push always healthy
+    S->>R: uvicorn.run(create_app(services, token)): lifespan enters running()
+    R->>B: start() within asyncio.timeout(start_timeout_s)
+    B->>B: read_auth_state(secrets.json), once
+    alt auth is not ok
+        B-->>R: warning and return, push_channel() stays None
+    else auth is ok
+        B->>C: sets _push_started, then start()
+        C->>F: session.open(): load_fork in a thread, file cache, HTTP session
+        C->>F: _setup_fcm_receiver (shielded), register ReceiverProxy as provider
+    end
+    Note over R,B: a start that fails or times out is logged, never raised
+    R->>WD: check_once(), then create_task(run())
+    Note over R,WD: serving: see Locate request and the push watchdog below
+    alt push unhealthy for push_exit_after_s
+        WD->>S: on_give_up() is give_up(): SIGTERM to the own process
+        Note over S: uvicorn shuts down, compose restarts the container
+    end
+    R->>WD: cancel the run task
+    R->>B: stop() within asyncio.timeout(STOP_TIMEOUT_S)
+    B->>C: stop() within RECEIVER_STOP_TIMEOUT_S
+    B->>B: session.close()
+```
 
-## Main flows
+- `create_app` builds nothing; it receives the finished `GatewayServices`.
+- **Surprise: the start bound is the restart bound.** `start_timeout_s` is filled from
+  `push_restart_timeout_s` in `app.wiring`; there is no setting of its own.
+- **Surprise: the push channel is offered before its start has succeeded.** When auth is ok,
+  `_push_started` is set first, so `push_channel()` returns the channel even if its start then
+  fails or times out; the watchdog sees it unhealthy and restarts it. Only a credential state
+  that is not ok (at start, or lowered later by `map_exception`) makes `push_channel()` return
+  `None`.
+- **Surprise: auth state is read once.** `secrets.json` is read at `start`; after `findhub-auth`
+  the gateway must be restarted (see the host login below).
+- A stop that cancels a start in progress leaves the fork's receiver setup running;
+  `FcmPushChannel.stop` waits for it, bounded, and stops what it built.
 
-**(a) Startup.** `server.main` -> `GatewaySettings()` -> `setup_logging` -> `build_backend`
-(`fake`: `FakeGoogle.demo()`; `google`: lazy import, `GoogleBackend(settings)`, which builds a
-`GoogleSession` but loads nothing) -> `create_app(settings, backend, on_give_up=give_up)`:
-builds `PushWatchdog(backend.push_channel, settings)`, wires `watchdog.report_failure` into the
-backend if it has `set_push_failure_hook`, builds `DeviceCatalog` and `LocateService`
-(`push_ready=watchdog.is_ready`). `uvicorn.run`. In the lifespan: `backend.start()` ->
-`GoogleBackend.start`: `read_auth_state(secrets_path)`; not ok -> remember the state and stay
-closed; ok -> `GoogleSession.open` (`load_fork`, `_register_file_cache("")`,
-`_clear_stale_adm_token`, aiohttp session) -> `FcmPushChannel.start` (`_setup_fcm_receiver`,
-wrap in `ReceiverProxy`, `register_fcm_receiver_provider`; failure only logged). Then
-`watchdog.check_once()` and the `watchdog.run()` task. Shutdown: cancel the task,
-`backend.stop()` bounded by `STOP_TIMEOUT_S` (10 s).
+## Locate request
 
-**(b) GET devices.** Route checks `backend.auth_state()` (else `auth_required`) ->
-`DeviceCatalog.list(refresh)`: fresh within `ttl_s` -> copy; else lock + generation counter
-so waiters reuse one fetch; `asyncio.timeout(devices_timeout_s)` (timeout -> `upstream_error`)
--> `GoogleBackend.list_devices` (own `asyncio.timeout(devices_timeout_s)`) -> `fetch_devices`
-(`async_request_device_list` -> `parse_device_list_protobuf` -> `get_devices_with_location`
--> `device_from_row` + `type_name`). Any exception -> `map_exception`.
+Derived from: `services/locate.py` (`LocateService.locate`, `_run`), `services/devices.py`
+(`DeviceCatalog.get`), `google/backend.py` (`GoogleBackend.locate`), `google/fcm.py`
+(`ReceiverProxy`), `google/error_map.py` (`map_exception`), `errors.py` (`locate_timeout`).
+The HTTP side stops at the route, which parses the body and calls `LocateService.locate`; the
+client side is in the contract map, [one call across the
+boundary](contract.md#one-call-across-the-boundary).
 
-**(c) Locate.** Route -> `LocateService.locate(device_id, timeout_s)`: auth check ->
-`DeviceCatalog.get` (miss forces one refresh, then `device_not_found`) -> `push_ready()` (the
-watchdog's last snapshot; else `push_unavailable`) -> join or create the in-flight task for
-the device: `_run` holds `asyncio.timeout_at(deadline)` of the first caller plus the semaphore
-(`max_concurrent_locates`; queue time counts) -> `GoogleBackend.locate`: `proxy.begin(id)`,
-fork `get_location_data_for_device(...)` (sends Nova request, waits for the FCM push through
-the proxy-wrapped callback, decrypts) -> `report_from_row` per row. Empty rows: push seen ->
-`[]`, else `locate_timeout`. Exceptions -> `map_exception` (first match wins; push stages ->
-`push_unavailable` and calls the hook, which wakes the watchdog; auth errors ->
-`session.mark_revoked`/`mark_incomplete` + `auth_required`; decrypt -> `decrypt_failed`;
-Nova/Spot/aiohttp/timeout -> `upstream_error`; rest logged -> `internal_error`). Each caller
-waits on `asyncio.shield(task)` under its own `asyncio.timeout(timeout_s)` -> `locate_timeout`.
-`_finished` drops the task and logs non-`GatewayError` failures; `_normalise` dedupes and sorts
-newest first into `LocateResult`.
+```mermaid
+%% arch-check: gateway-locate
+sequenceDiagram
+    participant A as Caller A<br/>route, timeout_s 65
+    participant B as Caller B<br/>route, timeout_s 20
+    participant LS as services.locate<br/>LocateService
+    participant Cat as services.devices<br/>DeviceCatalog
+    participant WD as services.watchdog<br/>PushWatchdog
+    participant GB as google.backend<br/>GoogleBackend
+    participant RP as google.fcm<br/>ReceiverProxy
+    participant FG as fork and Google
 
-**(d) Health and watchdog.** `GET /v1/health` -> `compose_health(auth_state, watchdog,
-version)`: auth not ok -> `down`; else `watchdog.status()` (`ok` if last snapshot healthy,
-`degraded` otherwise, `down` after giving up) and `push_health()`. `PushWatchdog.run` calls
-`check_once` every `push_check_interval_s` or earlier on `report_failure`. `check_once`:
-healthy resets everything; unhealthy: grace (`push_startup_grace_s`) until first healthy,
-`nudge()` after `push_nudge_after_s`, `_restart` (bounded, backoff 30 s doubling to
-`push_restart_backoff_max_s`) after `push_restart_after_s` or when the supervisor is not
-running, and after `push_exit_after_s` calls `on_give_up` = `server.give_up` (SIGTERM to
-itself, so compose's `restart: unless-stopped` restarts the container).
+    A->>LS: locate(device_id, timeout_s)
+    LS->>Cat: get(device_id)
+    Note over Cat: auth not ok: auth_required. Miss: one refresh, then device_not_found. List bounded by devices_timeout_s
+    LS->>WD: is_ready()
+    alt not ready
+        LS-->>A: push_unavailable, FCM listener is not connected
+    end
+    Note over LS: first caller creates the shared task, waiters=1. A waits on shield(task) within its own timeout_s
+    B->>LS: locate(device_id, timeout_s)
+    Note over LS: B joins the running task, waiters=2, own deadline
+    Note over LS: task: asyncio.timeout(MAX_LOCATE_TIMEOUT_S) around semaphore (max_concurrent_locates) and backend call
+    LS->>GB: locate(device_id, name)
+    GB->>RP: begin(device_id)
+    GB->>FG: get_location_data_for_device(...)
+    Note over FG: sends the request, waits for the FCM push at most LOCATION_REQUEST_TIMEOUT_S
+    FG-->>RP: FCM push, marks device as seen
+    FG-->>GB: rows
+    alt rows empty
+        GB->>RP: push_seen(device_id)
+        Note over GB: seen: empty reports. Not seen: locate_timeout, no push within LOCATION_REQUEST_TIMEOUT_S
+    else fork raises
+        Note over GB: map_exception gives a ProblemError and may lower auth. push_unavailable then reaches LS
+        LS->>WD: report_failure(), wakes the watchdog
+    end
+    GB-->>LS: reports, or ProblemError
+    Note over LS: B deadline passes first: locate_timeout within 20 s for B only, waiters=1, task continues
+    LS-->>A: LocateResult, deduplicated, newest first
+    opt last waiter leaves before the task is done
+        LS->>LS: task.cancel()
+    end
+```
 
-**(e) Host auth.** `auth_cli.main` -> `run`: `--check` -> `read_auth_state` and exit.
-Otherwise `_missing_browser_extra` -> `google.login.prepare_fork` (load the fork, set its
-env/logging/run options) -> `sign_in` (optional `_clear_stale_tokens_for_reauth` with restore on
-failure, then `_ensure_authenticated`, the browser) -> `asyncio.run(finish_login)` (register the
-cache, AAS token, vault keys, FCM receiver and push credentials inside `_deferred_writes`, then
-the device list; each await has a named timeout except the person-bound vault keys, and a
-timeout ends as exit 4) -> print the device names -> `read_auth_state` and exit code.
+- Two callers for one device share one fork call (coalescing). `ReceiverProxy`'s push-seen flag
+  is per device and is only right because of that.
+- **Surprise: three deadlines, smallest wins.** The caller's `timeout_s`, the shared task's
+  `MAX_LOCATE_TIMEOUT_S` (queueing for the semaphore counts), and the fork's own
+  `LOCATION_REQUEST_TIMEOUT_S`. With defaults the fork's 30 s fires before the caller's 65 s.
+  All `locate_timeout` titles come from `errors.locate_timeout`, which writes the limit that
+  fired ("within 20 s", "within 30 s", "within 120 s").
+- **Surprise: the not-ready refusal does not wake the watchdog.** Only a `push_unavailable`
+  raised inside the shared task calls `report_failure`.
+- Not shown: Nova/Spot protocol, decoding and decryption, `google.mapping` field mapping, the
+  bearer-token check (`unauthorized` row below).
 
-## Surprising or hard to follow
+## Push watchdog
 
-1. **`create_app` is the wiring and the router.** 91 lines; builds every service, defines
-   the lifespan, token dependency, three handlers and three routes as closures. There is no
-   other place where the object graph is assembled.
-2. **Locate has three timeouts**: each caller's `timeout_s`, the task's `timeout_at` set by
-   the *first* caller (a joiner with a longer `timeout_s` is still cut at the first deadline),
-   and the fork's own ~30 s guard, which returns empty rows; the adapter then raises
-   `locate_timeout` with a literal "within 30 s". The device list has two timeouts from the same
-   setting (catalog and adapter) whose `upstream_error` details differ.
-3. **Push failure hook is duck-typed**: `create_app` uses `getattr(backend,
-   "set_push_failure_hook")`; the hook is not on `Backend`, so `FakeGoogle` silently lacks it.
-4. **`push.py` holds four things**: the protocol, the snapshot, the watchdog, and `utcnow`,
-   which `locate.py` imports from there. `PushWatchdog` takes the whole `GatewaySettings`, so
-   the protocol module depends on settings.
-5. **`auth_cli` drives a dozen private fork functions** through the module `load_fork`
-   returns. It sits outside `google/` (the import rule holds only because nothing imports
-   `_vendor` by name), re-creates the session setup instead of using `GoogleSession`
-   (`_CONNECTION_LIMIT = 16` exists in both), and does not pass a fork log level.
-6. **Fork is process-global**: `load_fork` sets `GOOGLEFINDMY_SECRETS_PATH`, registers a
-   virtual package in `sys.modules` with `homeassistant` stubs; `register_fcm_receiver_provider`
-   installs a global. Fork classes in `map_exception` are looked up per call, so it works only
-   after `load_fork`.
-7. **Auth state is re-read from disk on every call** (`read_auth_state` in
-   `GoogleSession.auth_state`; health, devices, locate and `push_channel` each call it), but
-   two overrides are sticky: a start-time non-ok state freezes in `GoogleBackend`, and
-   `mark_revoked`/`mark_incomplete` last until restart. No hot reload after `findhub-auth`.
-8. **Startup can still crash**: only `FcmPushChannel.start` is guarded in `GoogleBackend.start`;
-   an error in `GoogleSession.open` (`load_fork`, `_clear_stale_adm_token`) aborts the
-   lifespan. `channel.proxy` in `GoogleBackend.locate` is read outside the `try`, so its
-   `RuntimeError` reaches the generic `internal_error` handler, not `map_exception`.
-9. **`ReceiverProxy` forwards everything via `__getattr__`** and uses a thread lock; its
-   per-device "push seen" flag is correct only because `LocateService` allows one locate per
-   device at a time.
-10. **`fake.py` is production code** (demo backend) and the test fake; `_walk` is a class
-    attribute set only by `demo()`, and the demo reads the clock directly.
-11. **`errors.py` mixes** the exception type with FastAPI response rendering;
-    `google/errors.py` is not an errors module but the exception mapper (complexity 13,
-    55 lines). `report_from_row` filters to `_STATUSES` although `ReportStatus` already parses
-    unknown values to `unknown`.
-12. **Small stale bits**: `__init__` docstring says "later phases add the HTTP API";
-    `FORK_LOG_LEVEL` default duplicates the settings default; `compose_health` accepts
-    `watchdog=None`, which no caller passes; `LocateService.in_flight` is used only by tests.
-    Tests are flat except `tests/google/`, so they do not mirror a layer tree.
+Derived from: `services/watchdog.py` (`PushWatchdog.check_once`, `_restart`, `status`,
+`WatchdogTimings`, `RESTART_BACKOFF_START_S`), `services/health.py` (`compose_health`),
+`app/wiring.py` (`watchdog_timings`), `app/settings.py` (defaults).
+
+```mermaid
+%% arch-check: gateway-watchdog
+stateDiagram-v2
+    [*] --> NoChannel
+    NoChannel --> Grace: channel offered, not healthy
+    NoChannel --> Healthy: channel offered, healthy
+    Grace --> Healthy: healthy
+    Grace --> Unhealthy: push_startup_grace_s elapsed
+    Healthy --> Unhealthy: not healthy
+    Unhealthy --> Healthy: healthy
+    Unhealthy --> Restarting: push_restart_after_s or supervisor down twice, and backoff elapsed
+    Restarting --> Unhealthy: restart done or failed, bounded by push_restart_timeout_s
+    Unhealthy --> GaveUp: push_exit_after_s, on_give_up once
+    GaveUp --> Healthy: healthy again, flag cleared
+    Healthy --> NoChannel: auth lowered, push_channel is None
+    Unhealthy --> NoChannel: auth lowered, push_channel is None
+
+    note right of NoChannel : is_ready false, status degraded. No grace, no give-up. Health body is down while auth is not ok
+    note right of Grace : not ready, degraded. push_startup_grace_s 60 s
+    note right of Healthy : is_ready true, status ok
+    note right of Unhealthy : not ready, degraded. Nudge from push_nudge_after_s 60 s. Age counts from the first unhealthy check
+    note right of Restarting : push_restart_after_s 180 s, push_restart_timeout_s 30 s. Backoff RESTART_BACKOFF_START_S 30 s doubles up to push_restart_backoff_max_s 600 s, reset by healthy
+    note right of GaveUp : not ready, status down. push_exit_after_s 900 s, then give_up in the lifecycle diagram
+```
+
+- A check runs every `push_check_interval_s` (15 s) or at once on `report_failure`.
+- The fork's supervisor is briefly not running while it reconnects by itself, so only a second
+  such check in a row counts; after a restart the new receiver gets the same one-check allowance.
+- The grace applies only until the channel has been healthy once. After that an unhealthy check
+  goes straight to `Unhealthy`.
+- **Surprise: with no channel the watchdog idles.** While `push_channel()` is `None` (auth not
+  ok, or no start yet) it never restarts or gives up; the overall health is `down` only
+  because `compose_health` checks the auth state first.
+- The fork's own reconnect loop is not drawn; the watchdog sees two bits of it
+  (`healthy`, `supervisor_running`) in `PushSnapshot`.
+
+## Host login
+
+Derived from: `app/auth_cli.py` (`run`, `EXIT_*`), `google/login.py` (`prepare_fork`, `sign_in`,
+`finish_login`, `_bounded`, `_stop`, timeout constants), `google/fcm.py`
+(`RECEIVER_STOP_TIMEOUT_S`), `google/session.py` (`read_auth_state`).
+
+```mermaid
+%% arch-check: gateway-login
+flowchart TD
+    check{"--check given?"}
+    state["read_auth_state<br/>EXIT_OK 0 if ok, else EXIT_INCOMPLETE 2"]
+    extra{"selenium and undetected_chromedriver importable?"}
+    signin["prepare_fork, then sign_in: browser<br/>--reauth restores cleared tokens on failure"]
+    aas["aas token<br/>TOKEN_TIMEOUT_S 60 s"]
+    vault["vault keys: may reopen the browser"]
+    adm["adm token<br/>CACHE_TIMEOUT_S 10 s"]
+    rcv["push receiver<br/>PUSH_RECEIVER_TIMEOUT_S 60 s"]
+    reg["push registration<br/>PUSH_REGISTRATION_TIMEOUT_S 90 s"]
+    dev["device list<br/>DEVICE_LIST_TIMEOUT_S 60 s"]
+    stop["always: stop receiver RECEIVER_STOP_TIMEOUT_S 5 s, close cache CACHE_TIMEOUT_S 10 s"]
+    exit1(["EXIT_MISSING_EXTRA 1"])
+    exit4(["EXIT_LOGIN_FAILED 4"])
+    gw["gateway: reads secrets.json once at start"]
+
+    check -->|"yes"| state
+    check -->|"no"| extra
+    extra -->|"no"| exit1
+    extra -->|"yes"| signin
+    signin -.->|"ImportError"| exit1
+    signin --> aas --> vault --> adm --> rcv --> reg --> dev --> stop --> state
+    aas -.->|"ProblemError"| exit4
+    adm -.->|"ProblemError"| exit4
+    rcv -.->|"ProblemError"| exit4
+    reg -.->|"ProblemError"| exit4
+    dev -.->|"ProblemError"| exit4
+    state -.->|"restart the gateway"| gw
+
+    classDef person fill:#ffe9a8,stroke:#a67c00
+    class signin,vault person
+```
+
+- Yellow steps wait for a person and have no timeout by design.
+- Only the five bounded steps turn a timeout into a `ProblemError` (exit 4). **Surprise: any
+  other exception from the fork inside those steps is not caught** and ends the process with a
+  traceback; the fork's own `SystemExit` codes also pass through. A blocking call the fork runs
+  in a thread (the gpsoauth exchange in the aas step) cannot be cancelled and can delay the exit
+  after its timeout fired.
+- Not shown: Selenium and Chrome driving, token-cache keys, the fork's CLI logging.
+
+## Timeout ladder
+
+Derived from: `services/locate.py`, `services/devices.py`, `services/runtime.py`,
+`services/watchdog.py`, `google/backend.py`, `google/fcm.py`, `app/settings.py`,
+`findhub_contract` constants. Watchdog intervals are in the push watchdog diagram, login timeouts
+in the host login diagram, the client's HTTP timeout in the contract map.
+
+<!-- arch-check: gateway-timeouts -->
+| Name | Value | Set by | Bounds | On expiry |
+|---|---|---|---|---|
+| `DEFAULT_LOCATE_TIMEOUT_S` | `65 s` | contract; the caller's `LocateRequest.timeout_s` (5 to 120) | one caller's wait in `LocateService.locate` | `locate_timeout`, title with the caller's own limit; the shared task keeps running unless that caller was the last waiter |
+| `MAX_LOCATE_TIMEOUT_S` | `120 s` | contract | the shared task in `LocateService._run`, semaphore queueing included | `locate_timeout` "within 120 s" for every waiter |
+| `LOCATION_REQUEST_TIMEOUT_S` | `30 s` | the fork (`_vendor` `const.py`), read by `GoogleBackend.locate` | the fork's own wait for the FCM push | fork returns no rows; no push seen gives `locate_timeout` "within 30 s", a push seen gives an empty result |
+| `devices_timeout_s` | `60 s default` | `GatewaySettings`, via `app.wiring` | `DeviceCatalog.list` backend call | `upstream_error` "Device list took longer than 60 s" |
+| `push_restart_timeout_s` | `30 s default` | `GatewaySettings`, via `app.wiring` | one `PushChannel.restart()`, and also `GatewayServices.running`'s `backend.start()` | restart: logged, next check tries again; start: logged, watchdog takes over |
+| `STOP_TIMEOUT_S` | `10 s` | `services.runtime` constant | `backend.stop()` at shutdown | logged, shutdown continues |
+| `RECEIVER_STOP_TIMEOUT_S` | `5 s` | `google.fcm` constant | receiver `async_stop()`, and waiting for a half-built setup | logged; a late setup stops its receiver in a background task |
+
+With defaults the fork's 30 s fires before the caller's 65 s, and both before the task's 120 s.
+
+## Where each problem code is raised
+
+Derived from: the files named in the table. Meaning and HTTP status of each code are in the
+[contract map](contract.md) and `gateway-api.md`; this table says where the gateway creates it.
+
+<!-- arch-check: gateway-codes -->
+| Code | Raised in | Trigger | Side effect |
+|---|---|---|---|
+| `unauthorized` | `api/security.py` `require_token` | `GATEWAY_TOKEN` is set and the bearer token is missing or wrong (no token set means open) | `api/problems.py` adds `WWW-Authenticate: Bearer` |
+| `device_not_found` | `services/devices.py` `DeviceCatalog.get` | id not in the list, even after one forced refresh | none |
+| `invalid_request` | `api/problems.py` `register_problem_handlers` | request validation failed (bad body or `timeout_s` out of range) | none |
+| `upstream_error` | `services/devices.py` `DeviceCatalog.list` (timeout); `google/error_map.py` `_timed_out`, `_named`, `_not_accepted` (Nova, Spot, aiohttp errors, other not-accepted stages); `google/login.py` `_bounded` (login step timeout) | Google answered with an error or too slowly | none |
+| `auth_required` | `services/devices.py` `DeviceCatalog.list` (auth not ok); `google/error_map.py` `_auth_revoked`, `_shared_key_missing` | credentials missing, revoked or without shared key | `GoogleBackend._map` lowers the auth state to `revoked` or `incomplete` until restart; `push_channel()` becomes `None` |
+| `push_unavailable` | `services/locate.py` `LocateService.locate` (not ready); `google/backend.py` `GoogleBackend.locate` (channel not started); `google/error_map.py` `map_exception`, `_not_accepted` (no receiver provider, no FCM token); `google/login.py` `_bounded` (receiver, registration) | push listener not usable | from inside the shared task, `LocateService._run` calls `report_failure` and wakes the watchdog |
+| `locate_timeout` | `services/locate.py` `LocateService.locate` and `_run`; `google/backend.py` `GoogleBackend.locate` | caller deadline, shared-task deadline, or the fork ended its wait with no push seen | none; all three build it with `errors.locate_timeout` |
+| `decrypt_failed` | `google/error_map.py` `_named` (fork `DecryptionError`) | reply arrived but could not be decrypted | none |
+| `internal_error` | `api/problems.py` `register_problem_handlers` (catch-all); `google/error_map.py` `map_exception` (unmapped exception, missing token cache or namespace); `google/backend.py` `GoogleBackend.list_devices` (session not open) | bug or state the gateway did not expect | catch-all and unmapped exceptions are logged with their traceback |
+
+The first matching rule of `map_exception` wins; the fork's exception classes are looked up by
+name once per loaded fork.
 
 ## Owner notes
-

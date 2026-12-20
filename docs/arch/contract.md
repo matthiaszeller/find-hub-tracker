@@ -1,97 +1,130 @@
 # Map: `contract` (`packages/contract/src/findhub_contract/`)
 
-State: `dev` 3723424 (refactor v2, step C). Numbers and import graph from
-[`docs/refactor/baseline.md`](../refactor/baseline.md); HTTP contract in
+Checked against `729f9b1`. The HTTP contract itself (paths, JSON, auth) is in
 [`docs/rewrite/gateway-api.md`](../rewrite/gateway-api.md).
 
-## 1. Purpose
+## Purpose
 
 The shared, MIT-licensed definition of the gateway's `/v1` HTTP API: pydantic wire models,
-problem codes and their statuses, the client-side exception hierarchy, and an async httpx
-client. The gateway imports it to build responses; the tracker imports it to call the
-gateway, so it is also the GPL boundary (it may import neither service, ruff TID251).
+problem codes with their HTTP status, the client-side exception, and an async httpx client.
+The gateway imports it to build responses; the tracker imports it to call the gateway. It is
+the one edge from tracker to gateway and the GPL boundary: it imports neither service (ruff
+TID251 in `packages/contract/ruff.toml`). Third-party: `pydantic`, `httpx`.
 
-## 2. Modules
+## Modules
 
-4 modules, 687 source lines, 358 test lines (flat `tests/`: `test_client`, `test_models`,
-`test_smoke`; the client is tested through `httpx.MockTransport`).
+Three flat modules plus `__init__`; everything is imported from the package root (`__init__` re-exports, see
+its `__all__`).
 
-| module | lines | responsibility | key public names |
-|---|---|---|---|
-| `__init__` | 79 | Re-exports everything; `__version__` from package metadata | `__all__` (26 names) |
-| `models` | 293 | Wire models, open enums, `UtcDateTime`, problem codes and their HTTP status | `Device`, `DeviceList`, `LocateRequest`, `LocateResult`, `LocationReport`, `Health`, `AuthHealth`, `PushHealth`, `Problem`, `ProblemCode`, `PROBLEM_STATUS`, `PROBLEM_TYPE_BASE`, locate timeout bounds |
-| `errors` | 65 | Client-side exceptions | `GatewayError`, `GatewayUnreachable`, `UNREACHABLE_CODE`, `BAD_RESPONSE_CODE` |
-| `client` | 250 | Async client for the three endpoints; maps transport and HTTP failures to `errors` | `GatewayClient`, `DEFAULT_REQUEST_TIMEOUT_S` |
+| module | responsibility | key public names |
+|---|---|---|
+| `models` | Wire models, `UtcDateTime`, problem codes and statuses, locate timeout bounds | `Device`, `DeviceList`, `LocateRequest`, `LocateResult`, `LocationReport`, `Health`, `AuthHealth`, `PushHealth`, `Problem`, `ProblemCode`, `PROBLEM_STATUS`, `PROBLEM_TYPE_BASE`, `DEFAULT_LOCATE_TIMEOUT_S`, `MIN_LOCATE_TIMEOUT_S`, `MAX_LOCATE_TIMEOUT_S` |
+| `errors` | The one client-side exception | `GatewayError`, `GatewayUnreachable`, `UNREACHABLE_CODE`, `BAD_RESPONSE_CODE` |
+| `client` | Async client for `health`, `devices`, `locate`; maps transport and HTTP failures to `errors` | `GatewayClient`, `DEFAULT_REQUEST_TIMEOUT_S` |
 
-## 3. Dependencies
+Import direction: `client` imports `errors` and `models`; `errors` and `models` import nothing
+from the package.
+
+## Public interface
+
+- `GatewayClient.from_url(base_url, token=..., request_timeout_s=..., locate_timeout_s=...)`
+  builds the httpx client (bearer header, timeouts); `base_url` must already contain `/v1`. It
+  is an async context manager. Methods: `health()`, `devices(refresh=False)`,
+  `locate(device_id)`. No retries, no caching.
+- `GatewayError` is one class for every failure. Callers switch on the string `code`
+  (a `ProblemCode` value or a client-side code) and may read `status`, `title`, `detail`.
+  `GatewayUnreachable` is its subclass for "no response", with `code="unreachable"`.
+- The constructor raises `ValueError` (not `GatewayError`) for a `locate_timeout_s` outside the
+  `MIN_LOCATE_TIMEOUT_S`..`MAX_LOCATE_TIMEOUT_S` range: a wiring mistake.
+- Enums `HealthStatus`, `AuthState`, `ReportSource`, `ReportStatus` map unknown values to
+  `unknown`; `ProblemCode` is closed, but `Problem.code` is typed `str`, so a future code
+  still parses.
+- `UtcDateTime` serialises without microseconds; the tracker's column type
+  `AwareUtcDateTime` (`findhub_tracker/domain/models.py`) is unrelated.
+
+## One call across the boundary
+
+How one `locate` call ends. `devices()` has the same branches without the longer read timeout.
+`PROBLEM_STATUS` and the client-side codes are owned here; the gateway side of the wire is in
+[`gateway.md`](gateway.md), what the tracker does with the code is column "tracker policy" in
+the table below.
+
+Derived from: `client.py` (`GatewayClient.locate`, `_send`, `_parse`, `_error_for`,
+`_bad_response`), `errors.py` (`GatewayError`, `GatewayUnreachable`), `models.py`
+(`DEFAULT_LOCATE_TIMEOUT_S`, `LocateRequest`), `findhub_tracker/services/poll_cycle.py`
+(`PollCycle`), `findhub_tracker/domain/health.py` (`locate_policy`).
 
 ```mermaid
-flowchart LR
-    init["__init__"] --> client & errors & models
-    client --> errors --> models
-    client --> models
+%% arch-check: contract-locate
+sequenceDiagram
+    participant P as PollCycle
+    participant C as GatewayClient
+    participant G as Gateway v1
+    P->>C: locate device_id
+    Note over C: read timeout = max of locate_timeout_s + 10 and the base read timeout
+    C->>G: POST devices/id/locate with timeout_s
+    Note over G: waits at most timeout_s, 5 to 120, default 65, then answers 504 locate_timeout
+    alt 200 and the body validates
+        G-->>C: LocateResult JSON
+        C-->>P: LocateResult
+    else 200 and the body does not validate
+        G-->>C: other body
+        C-->>P: raise GatewayError bad_response
+    else not 200 and the body is a Problem
+        G-->>C: problem+json with code
+        C-->>P: raise GatewayError with code and HTTP status
+    else not 200 and the body is not a Problem
+        G-->>C: other body
+        C-->>P: raise GatewayError bad_response
+    else no response, connection error or read timeout
+        C-->>P: raise GatewayUnreachable, code unreachable, status None
+    end
+    Note over P: locate_policy of e.code, see the table below
+    Note over C,G: health returns a 503 whose body is a valid Health. Only a 503 with a Problem body raises
 ```
 
-No cycles. Third-party: `pydantic` (`models`, `client`), `httpx` (`client`). No workspace
-imports (enforced by `packages/contract/ruff.toml`).
+The client's own read timeout is deliberately longer than the gateway's wait, so the gateway's
+`locate_timeout` problem normally arrives first and the client never gives up before it.
+`bad_response` and `unreachable` are minted by the client and are never on the wire.
+Timeouts inside the gateway are in [`gateway.md`](gateway.md).
 
-## 4. Public interface and who uses it
+## Problem codes and what the tracker does with them
 
-Everything is imported from the package root; nobody imports a submodule directly.
+Derived from: `models.py` (`ProblemCode`, `PROBLEM_STATUS`), `errors.py`
+(`UNREACHABLE_CODE`, `BAD_RESPONSE_CODE`), `findhub_tracker/domain/health.py`
+(`LOCATE_POLICY`, `LocatePolicy`, `TRACKER_ERROR_CODE`), `findhub_tracker/services/poll_cycle.py`
+(`PollCycle`). Policies, from `LocatePolicy`: `COUNT` counts towards the failure threshold;
+`COUNT_AND_REFRESH` counts and makes the next device listing refresh; `ALERT_NOW` raises
+`LocateFailing` at the first occurrence; `HEALTH_PATH` is not a per-device failure, the health
+rules own it. Problem titles are not part of the contract.
 
-| group | names | gateway (server) | tracker (client) |
-|---|---|---|---|
-| Resource models | `Device`, `DeviceList`, `LocationReport`, `LocateRequest`, `LocateResult` | builds them (`api`, `backend`, `devices`, `locate`, `fake`, `google.adapter`, `google.mapping`) | parses them (`source`, `service`, `domain`) |
-| Health models | `Health`, `HealthStatus`, `AuthHealth`, `AuthState`, `PushHealth` | builds them (`health`, `push`, `api`); `AuthState` also in `google.session`, `auth_cli` | reads them (`service`, `rules`) |
-| Report enums | `ReportSource`, `ReportStatus` | `fake`, `google.mapping` | via `LocationReport` only |
-| Problems | `Problem`, `ProblemCode`, `PROBLEM_STATUS`, `PROBLEM_TYPE_BASE` | `errors.problem_response` renders them; `ProblemCode` used in `devices`, `locate`, `google.errors`, `google.adapter`, `api` | `rules` matches `ProblemCode` values |
-| Client | `GatewayClient` | - | `cli` builds it with `GatewayClient.from_url`; `service` uses it directly |
-| Errors | `GatewayError`, `GatewayUnreachable`, `UNREACHABLE_CODE`, `BAD_RESPONSE_CODE` | - (its own `ProblemError`) | `service`, `cli` catch `GatewayError` and read `.code`; `rules` compares codes |
-| Constants | `DEFAULT_/MIN_/MAX_LOCATE_TIMEOUT_S` | - | `settings` default and bounds |
-| Unused outside contract | `UtcDateTime`, `DEFAULT_REQUEST_TIMEOUT_S` | - | - (`tracker/db.py` defines its own `UtcDateTime` column type) |
+<!-- arch-check: contract-codes -->
+| code | raised by | HTTP status | tracker policy | meaning |
+|---|---|---|---|---|
+| `unauthorized` | [gateway](gateway.md#where-each-problem-code-is-raised) | 401 | `ALERT_NOW` | Missing or wrong bearer token |
+| `device_not_found` | [gateway](gateway.md#where-each-problem-code-is-raised) | 404 | `COUNT_AND_REFRESH` | Unknown device id |
+| `invalid_request` | [gateway](gateway.md#where-each-problem-code-is-raised) | 422 | `COUNT` | Bad body or parameter |
+| `upstream_error` | [gateway](gateway.md#where-each-problem-code-is-raised) | 502 | `COUNT` | Google's API returned an error |
+| `auth_required` | [gateway](gateway.md#where-each-problem-code-is-raised) | 503 | `HEALTH_PATH` | Google login is missing or expired |
+| `push_unavailable` | [gateway](gateway.md#where-each-problem-code-is-raised) | 503 | `HEALTH_PATH` | Push listener is down, the watchdog restarts it |
+| `locate_timeout` | [gateway](gateway.md#where-each-problem-code-is-raised) | 504 | `COUNT` | No location reply within `timeout_s` |
+| `decrypt_failed` | [gateway](gateway.md#where-each-problem-code-is-raised) | 500 | `ALERT_NOW` | Reply could not be decrypted |
+| `internal_error` | [gateway](gateway.md#where-each-problem-code-is-raised) | 500 | `COUNT` | Anything else in the gateway |
+| `unreachable` | client: `GatewayClient._send` raises `GatewayUnreachable` | none | `COUNT` | No response: connection error or client read timeout |
+| `bad_response` | client: `_parse`, `_error_for`, `_bad_response` | status of the response, or none | `COUNT` | A response arrived but its body is not what the API promises |
+| `tracker_error` | tracker: `PollCycle` wraps an unexpected exception from one device's locate | none | `COUNT` | A bug in the tracker's own locate handling, not from the gateway |
 
-## 5. Main flow: tracker call to models or errors
+Unknown code (a future gateway) → `COUNT` (`locate_policy`).
 
-1. `tracker.cli` builds `GatewayClient.from_url(gateway_url, token=..., locate_timeout_s=...)`
-   (an `httpx.AsyncClient` with base URL, bearer header and timeouts) and opens it as an async
-   context manager; the service calls it directly.
-2. The constructor builds `LocateRequest` from `locate_timeout_s` (pydantic checks 5–120,
-   `ValueError` otherwise); `locate(device_id)` sets the read timeout to `locate_timeout_s + 10` s so the gateway's own
-   `locate_timeout` problem arrives first, URL-quotes the id, and calls `_send`.
-3. `_send` does one `httpx` request (no retries). `httpx.TimeoutException` and any other
-   `httpx.HTTPError` become `GatewayUnreachable` (code `unreachable`, no status).
-4. `_parse`: status 200 validates the body into the target model (`DeviceList`,
-   `LocateResult`); a body that fails validation becomes `GatewayError` with code `bad_response`.
-5. Any other status goes to `_error_for`: the body is parsed as `Problem` and becomes one
-   `GatewayError(code, status=<HTTP status>, title, detail)`; callers switch on `code`;
-   a non-problem body becomes `GatewayError` with code `bad_response`.
-6. `health()` differs: 200 **and 503** with a valid `Health` body return `Health`; a 503
-   whose body is a problem (e.g. `auth_required`) raises instead.
-7. The tracker catches `GatewayError` and switches on the string `e.code`
-   (`service.py`, `rules.py`).
+## Surprising or hard to follow
 
-Server side mirrors it: gateway code raises its own `findhub_gateway.errors.ProblemError`
-(a `ProblemCode`), and `problem_response` turns it into `Problem` with
-`PROBLEM_STATUS[code]` and `PROBLEM_TYPE_BASE + code`.
-
-## 6. Surprising or hard to follow
-
-- **`GatewayError` is one class.** Its `code` is a `ProblemCode` value or one of two
-  client-side codes the gateway never sends: `bad_response` (a response arrived but its body
-  does not parse) and `unreachable` (`GatewayUnreachable`, no response). The gateway's own
-  exception is `ProblemError`. The tracker's `domain` still has an event named `AuthRequired`.
-- **The client constructor raises `ValueError`**, not a `GatewayError`, for an out-of-range `locate_timeout_s`
-  (a wiring mistake, checked when the client is constructed); `0` is rejected. The tracker bounds `LOCATE_TIMEOUT_S` with the same constants (fixed in R02, C-05).
-- **Lossy time serialisation.** `UtcDateTime` serialises with `strftime("%...%SZ")`, so
-  microseconds are dropped on the wire (`models.py:48`); the tracker defines a different
-  `UtcDateTime` (an SQLAlchemy column type) under the same name.
-- **Enums are open except one.** `HealthStatus`, `AuthState`, `ReportSource`,
-  `ReportStatus` map unknown values to `unknown` (`_OpenEnum._missing_`), while
-  `ProblemCode` is a closed `StrEnum` and `Problem.code` is typed `str` so that unknown
-  codes still parse.
-- **`base_url` must already contain `/v1`**; the client appends paths relative to it.
-- **`models` holds server-only data** (`PROBLEM_STATUS`, `PROBLEM_TYPE_BASE` =
-  `https://findhub.local/problems/`), which the client never reads.
+- `GatewayError` is the only client exception class; there are no per-code subclasses except
+  `GatewayUnreachable`. The gateway's own exception is `ProblemError`, not part of the contract.
+- `models` holds server-only data (`PROBLEM_STATUS`, `PROBLEM_TYPE_BASE`) that the client never
+  reads.
+- `tracker_error` is the tracker's code but travels in a `GatewayError`, so one `except` and one
+  policy table cover it.
+- `health()` can return on a 503 (valid `Health` body); a 503 problem such as `auth_required`
+  raises instead.
 
 ## Owner notes
-
